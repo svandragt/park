@@ -670,3 +670,18 @@ func TestTagFilter_MatchesWildcardsLiterally(t *testing.T) {
 		}
 	}
 }
+
+func TestNameMatches_MatchesTagsButNotBody(t *testing.T) {
+	s := newTestStore(t)
+	remote := "https://github.com/x/y"
+	tagged, _ := s.Add(park.Item{Name: "Check redirect", Tags: "ABC-740", Remote: remote})
+	s.Add(park.Item{Name: "Other", Body: "mentions ABC-740", Remote: remote})
+
+	got, err := s.NameMatches(remote, []string{"ABC-740"}, 10)
+	if err != nil {
+		t.Fatalf("NameMatches: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != tagged {
+		t.Errorf("got %+v, want only item %d", got, tagged)
+	}
+}

@@ -509,7 +509,7 @@ func hookPrompt(store *park.Store, in io.Reader, out io.Writer) error {
 	if len(terms) == 0 && len(ids) == 0 {
 		return nil
 	}
-	var items []park.Item
+	var items, named []park.Item
 	shown := map[int64]bool{}
 	for _, id := range ids {
 		// Named explicitly, so any remote counts.
@@ -518,22 +518,22 @@ func hookPrompt(store *park.Store, in io.Reader, out io.Writer) error {
 			items = append(items, *it)
 		}
 	}
+	record := hookShownPath(payload.SessionID)
 	if len(terms) == 0 {
 		// park#<id> only: no git call needed.
 	} else if remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin")); remote != "" {
-		matches, err := store.NameMatches(remote, terms, -1) // all matches: the session filter below may drop the best ones
-		if err != nil {
-			return nil
-		}
-		for _, it := range matches {
-			if !shown[it.ID] {
-				items = append(items, it)
+		// All matches: the session filter below may drop the best ones. On an
+		// error, skip the name matches so the explicit items still print.
+		if matches, err := store.NameMatches(remote, terms, -1); err == nil {
+			for _, it := range unshown(matches, record) {
+				if !shown[it.ID] {
+					named = append(named, it)
+				}
 			}
 		}
 	}
 
-	record := hookShownPath(payload.SessionID)
-	items = unshown(items, record)
+	items = append(items, named...)
 	if len(items) > hookPromptMax {
 		items = items[:hookPromptMax]
 	}
@@ -554,7 +554,14 @@ func hookPrompt(store *park.Store, in io.Reader, out io.Writer) error {
 		return nil
 	}
 	markShown(record, items)
-	_ = store.RecordUsage(itemUIDs(items), "surfaced", "prompt-hook")
+	// Only name matches count as surfaced: the prompt named the others itself.
+	var surfaced []park.Item
+	for _, it := range items {
+		if !shown[it.ID] {
+			surfaced = append(surfaced, it)
+		}
+	}
+	_ = store.RecordUsage(itemUIDs(surfaced), "surfaced", "prompt-hook")
 	return nil
 }
 

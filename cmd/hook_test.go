@@ -1045,7 +1045,7 @@ func TestHookPrompt_ParkRefIsNotSearchedAsNumber(t *testing.T) {
 	}
 }
 
-func TestHookPrompt_ParkRefItemsComeBeforeNameMatchesAndShowOnce(t *testing.T) {
+func TestHookPrompt_ParkRefItemsComeBeforeNameMatches(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	store := newTestStore(t)
 	dir := newTestRepo(t, testRemote)
@@ -1056,8 +1056,44 @@ func TestHookPrompt_ParkRefItemsComeBeforeNameMatchesAndShowOnce(t *testing.T) {
 	if len(lines) != 2 || lines[0] != fmt.Sprintf("#%d  Named by id", id) {
 		t.Errorf("lines = %q, want the ID item first of two", lines)
 	}
-	if got := hookPromptOut(t, store, dir, "s1", fmt.Sprintf("park#%d", id)); got != "" {
-		t.Errorf("second call printed %q", got)
+}
+
+func TestHookPrompt_ParkRefShowsEachTimeItIsNamed(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "Named by id", Remote: testRemote})
+
+	for i := 0; i < 2; i++ {
+		if lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", fmt.Sprintf("about park#%d", id))); len(lines) != 1 {
+			t.Errorf("call %d: lines = %q, want one", i, lines)
+		}
+	}
+}
+
+func TestHookPrompt_ParkRefShowsItemAlreadyShownByNameMatch(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "1234 name match", Remote: testRemote})
+
+	hookPromptOut(t, store, dir, "s1", "about 1234")
+	if lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", fmt.Sprintf("park#%d", id))); len(lines) != 1 {
+		t.Errorf("lines = %q, want one", lines)
+	}
+}
+
+func TestHookPrompt_ParkRefRecordsNoUsageButNameMatchDoes(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	byName, _ := store.Add(park.Item{Name: "1234 name match", Remote: testRemote})
+	id, _ := store.Add(park.Item{Name: "Named by id", Remote: testRemote})
+
+	hookPromptOut(t, store, dir, "s1", fmt.Sprintf("1234 and park#%d", id))
+	want := usageFor(t, store, "surfaced", "prompt-hook", byName)
+	if got := usageRows(t, store); !reflect.DeepEqual(got, want) {
+		t.Errorf("usage = %q, want %q", got, want)
 	}
 }
 
