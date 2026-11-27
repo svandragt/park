@@ -71,6 +71,20 @@ func TestRunStats_PrintsCountsSharesAndAttribution(t *testing.T) {
 	)
 }
 
+func TestRunStats_ListsPromptHookSource(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.RecordUsage([]string{"a"}, "surfaced", "prompt-hook"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := s.RecordUsage([]string{"a"}, "viewed", "cli"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	lines := collapse(captureStdout(t, func() error { return RunStats(s, nil) }))
+
+	wantLines(t, lines, "surfaced prompt-hook 1", "prompt-hook 1 1 0 0")
+}
+
 func TestRunStats_DaysLimitsTheWindow(t *testing.T) {
 	lines := statsLines(t, "--days", "1")
 

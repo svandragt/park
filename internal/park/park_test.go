@@ -587,6 +587,62 @@ func TestMentions_MatchesActiveItemsOnRemoteByLiteralText(t *testing.T) {
 	}
 }
 
+func TestNameMatches_MatchesTermsInTheNameOfActiveItemsOnRemote(t *testing.T) {
+	s := newTestStore(t)
+	remote := "https://github.com/x/y"
+	num, _ := s.Add(park.Item{Name: "1234: PHP upgrade", Remote: remote})
+	key, _ := s.Add(park.Item{Name: "ABC-91 post the update", Remote: remote})
+	s.Add(park.Item{Name: "body only", Body: "mentions 1234 and ABC-91", Remote: remote})
+	s.Add(park.Item{Name: "1234: other remote", Remote: "https://github.com/x/z"})
+	done, _ := s.Add(park.Item{Name: "1234: resolved", Remote: remote})
+	s.SetStatus(done, "resolved")
+
+	got, err := s.NameMatches(remote, []string{"1234", "ABC-91"}, 10)
+	if err != nil {
+		t.Fatalf("NameMatches: %v", err)
+	}
+	ids := map[int64]bool{}
+	for _, it := range got {
+		ids[it.ID] = true
+	}
+	if len(got) != 2 || !ids[num] || !ids[key] {
+		t.Errorf("got %+v, want only items %d and %d", got, num, key)
+	}
+}
+
+func TestNameMatches_BestMatchFirstAndLimited(t *testing.T) {
+	s := newTestStore(t)
+	remote := "https://github.com/x/y"
+	s.Add(park.Item{Name: "1234 with a great many other words in a long name", Remote: remote})
+	short, _ := s.Add(park.Item{Name: "1234", Remote: remote})
+	s.Add(park.Item{Name: "1234 another one with some words", Remote: remote})
+
+	got, err := s.NameMatches(remote, []string{"1234"}, 2)
+	if err != nil {
+		t.Fatalf("NameMatches: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != short {
+		t.Errorf("got %+v, want 2 items with item %d first", got, short)
+	}
+}
+
+func TestNameMatches_NoTermsReturnsNothing(t *testing.T) {
+	s := newTestStore(t)
+	s.Add(park.Item{Name: "1234", Remote: "r"})
+
+	if got, err := s.NameMatches("r", nil, 10); err != nil || got != nil {
+		t.Errorf("got %+v, %v; want nil, nil", got, err)
+	}
+}
+
+func TestNameMatches_QuoteInTermIsLiteral(t *testing.T) {
+	s := newTestStore(t)
+
+	if _, err := s.NameMatches("r", []string{`a"b`}, 10); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
 // _ and % in a tag are literal characters, not LIKE wildcards.
 func TestTagFilter_MatchesWildcardsLiterally(t *testing.T) {
 	s := newTestStore(t)

@@ -261,7 +261,7 @@ Children: 0/1 done
 <template id="t-agent">
   <p class="eyebrow">Step 6 · About 5 minutes</p>
   <h2>Connect your coding agent</h2>
-  <p class="lead">With the hooks installed, the agent sees this repo's parked items when a session starts, and again when it opens a file an item names.</p>
+  <p class="lead">With the hooks installed, the agent sees this repo's parked items when a session starts, when it opens a file an item names, and when you name a ticket in a prompt.</p>
   <h3>Install the hooks</h3>
   <div class="term"><div class="term-head">Terminal<button class="copy">Copy</button></div><pre><span class="p">$ </span>park hook             <span class="c"># prints the config, changes nothing</span>
 <span class="p">$ </span>park hook --install   <span class="c"># adds it to Claude Code and Codex settings</span></pre></div>
@@ -273,7 +273,8 @@ Children: 0/1 done
 3 Write migration notes
 2 Q3 release
 1 Fix login redirect loop [auth,ABC-123]</pre></div>
-  <p>In Claude Code, a second hook runs when the agent reads or edits a file. If an active item names that file, the agent sees up to five matching items and can run <code>park show</code> for detail. Codex gets only the session-start hook.</p>
+  <p>In Claude Code, a second hook runs when the agent reads or edits a file. If an active item names that file, the agent sees up to five matching items and can run <code>park show</code> for detail.</p>
+  <p>A third hook runs when you submit a prompt of 50 words or fewer that names a ticket key such as <code>ABC-123</code> or a number of three or more digits, such as <code>1234</code>. The agent sees up to three active items whose name contains it, once per session. Codex gets only the session-start hook.</p>
   <h3>Let the agent park for you</h3>
   <p>The repository includes a Claude Code skill. With it installed, you can say "park this", "show parked" or "work on #2".</p>
   <div class="term"><div class="term-head">Terminal, from a park checkout<button class="copy">Copy</button></div><pre><span class="p">$ </span>mkdir -p ~/.claude/skills/park
@@ -323,10 +324,11 @@ How items came back
   source         surfaced  viewed  resolved  archived
   session-hook          0       0         0         0
   file-hook             0       0         0         0
+  prompt-hook           0       0         0         0
   search                2       1         1         1
   list-tag              0       0         0         0
   direct                0       1         0         0</pre></div>
-  <p>Each view, resolve or archive counts towards the way the item last reached you in the 2 hours before: the session hook, the file hook, a search or a tag list. <code>direct</code> means you went to the item without it being shown first. The record stays on this machine and does not sync.</p>
+  <p>Each view, resolve or archive counts towards the way the item last reached you in the 2 hours before: the session hook, the file hook, the prompt hook, a search or a tag list. <code>direct</code> means you went to the item without it being shown first. The record stays on this machine and does not sync.</p>
   <h3>You are set up</h3>
   <p>Next time you are interrupted, run <code>park add</code> before you switch. When you come back, run <code>park list --current</code>.</p>
   <p>Every command and flag is listed in the <a href="https://github.com/svandragt/park#readme">README</a>, and for commands that take flags, <code>park &lt;command&gt; -h</code> lists them.</p>

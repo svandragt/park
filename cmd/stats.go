@@ -9,7 +9,7 @@ import (
 )
 
 // statsSources are the rows of the "How items came back" table.
-var statsSources = []string{"session-hook", "file-hook", "search", "list-tag", "direct"}
+var statsSources = []string{"session-hook", "file-hook", "prompt-hook", "search", "list-tag", "direct"}
 
 func RunStats(store *park.Store, args []string) error {
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)

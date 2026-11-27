@@ -195,6 +195,32 @@ WHERE parks_fts MATCH ?`
 	return scanRows(rows)
 }
 
+// NameMatches returns up to limit active items on remote whose name contains
+// any of terms as a whole token (or token sequence, for a key such as ABC-91),
+// best bm25 match first; a negative limit returns them all. It does not look
+// at the other columns.
+func (s *Store) NameMatches(remote string, terms []string, limit int) ([]Item, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	clauses := make([]string, len(terms))
+	for i, t := range terms {
+		clauses[i] = `name : "` + strings.ReplaceAll(t, `"`, `""`) + `"`
+	}
+	rows, err := s.db.Query(`
+SELECT p.id, p.name, p.description, p.type, p.body, p.why, p.how_to_apply,
+       p.remote, p.branch, p.tags, p.status, p.device, p.uid, p.parent, p.created_at, p.updated_at
+FROM parks_fts f
+JOIN parks p ON p.id = f.rowid
+WHERE parks_fts MATCH ? AND p.status = 'active' AND p.remote = ?
+ORDER BY bm25(parks_fts) LIMIT ?`, strings.Join(clauses, " OR "), remote, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRows(rows)
+}
+
 func scanRows(rows *sql.Rows) ([]Item, error) {
 	var items []Item
 	for rows.Next() {

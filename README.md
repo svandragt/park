@@ -193,15 +193,22 @@ For Claude Code, the installer also adds `park hook file`, a `PostToolUse` hook 
 it sees up to five matching items, one line each, and runs `park show` for the detail.
 The match is the file's path relative to the repository root, or its file name when no item
 names the path and fewer than six items name the file name. Each item shows once per
-session. Codex has no matching event, so its install adds only the `SessionStart` hook.
+session.
+
+The installer also adds `park hook prompt`, a `UserPromptSubmit` hook. When a prompt of 50
+words or fewer names a ticket key such as `ABC-123` or a number of three or more digits, such
+as `1234` or `pr#567`, the agent sees up to three active items whose name contains it, one
+line each. Only the item name is matched, so an item that mentions the number in its body
+does not show, and a number that starts with `0` is ignored. Each item shows once per
+session. Both hooks are installed for Claude Code only; Codex gets only the `SessionStart` hook.
 
 ### See whether parked items get used
 
 Park keeps a local record of when an item is surfaced (by the session hook, the file hook,
-`park search` or `park list --tag`), viewed (`park show`), resolved (`park done`) and
-archived (`park archive`). The session hook counts only the items that fit in the first
-2 KB of its output, because the agent does not see the rest. The record stays on the
-machine and does not sync.
+the prompt hook, `park search` or `park list --tag`), viewed (`park show`), resolved
+(`park done`) and archived (`park archive`). The session hook counts only the items that
+fit in the first 2 KB of its output, because the agent does not see the rest. The record
+stays on the machine and does not sync.
 
 ```bash
 park stats              # the last 30 days
@@ -215,7 +222,7 @@ view, resolve or archive is credited to the way the item was most recently surfa
 archive, for example to correct a `park done`, counts in both shares, so the shares can
 add up to more than 100%.
 
-The installer merges into any existing `SessionStart` and `PostToolUse` hooks rather than
+The installer merges into any existing `SessionStart`, `PostToolUse` and `UserPromptSubmit` hooks rather than
 replacing them.
 Hooks load at session start, so the change takes effect next session; in Claude Code,
 `/hooks` forces a reload.

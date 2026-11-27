@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/svandragt/park/internal/db"
 	"github.com/svandragt/park/internal/park"
 )
 
@@ -747,5 +748,360 @@ func TestTicketKey(t *testing.T) {
 		if got := ticketKey(branch); got != want {
 			t.Errorf("ticketKey(%q) = %q, want %q", branch, got, want)
 		}
+	}
+}
+
+// hookPromptOut runs hookPrompt for a prompt submitted in repo dir and returns
+// its raw output.
+func hookPromptOut(t *testing.T, store *park.Store, dir, sessionID, prompt string) string {
+	t.Helper()
+	payload, _ := json.Marshal(map[string]any{"cwd": dir, "session_id": sessionID, "prompt": prompt})
+	var out bytes.Buffer
+	if err := hookPrompt(store, bytes.NewReader(payload), &out); err != nil {
+		t.Fatalf("hookPrompt: %v", err)
+	}
+	return out.String()
+}
+
+// hookPromptLines returns the item lines of hookPrompt's additionalContext, or
+// nil when it printed nothing.
+func hookPromptLines(t *testing.T, raw string) []string {
+	t.Helper()
+	if raw == "" {
+		return nil
+	}
+	var got struct {
+		HookSpecificOutput struct {
+			HookEventName     string `json:"hookEventName"`
+			AdditionalContext string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, raw)
+	}
+	if got.HookSpecificOutput.HookEventName != "UserPromptSubmit" {
+		t.Errorf("hookEventName = %q, want UserPromptSubmit", got.HookSpecificOutput.HookEventName)
+	}
+	preamble, lines, ok := strings.Cut(got.HookSpecificOutput.AdditionalContext, "\n\n")
+	if !ok || !strings.Contains(preamble, "do not act unprompted") || !strings.Contains(preamble, "park show <id>") {
+		t.Errorf("unexpected preamble %q", preamble)
+	}
+	return strings.Split(strings.TrimSuffix(lines, "\n"), "\n")
+}
+
+func TestHookPrompt_SurfacesItemNamedByTicketNumber(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "1234: PHP upgrade", Remote: testRemote})
+	store.Add(park.Item{Name: "Unrelated", Remote: testRemote})
+
+	lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", "what about 1234?"))
+
+	if want := fmt.Sprintf("#%d  1234: PHP upgrade", id); len(lines) != 1 || lines[0] != want {
+		t.Errorf("lines = %q, want [%q]", lines, want)
+	}
+}
+
+func TestHookPrompt_SurfacesItemNamedByTicketKey(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "ABC-91 chase the supplier", Remote: testRemote})
+
+	lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", "post the update on ABC-91"))
+
+	if want := fmt.Sprintf("#%d  ABC-91 chase the supplier", id); len(lines) != 1 || lines[0] != want {
+		t.Errorf("lines = %q, want [%q]", lines, want)
+	}
+}
+
+func TestHookPrompt_SurfacesItemForPullRequestForm(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "PR#567 review comments", Remote: testRemote})
+
+	lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", "fix pr#567"))
+
+	if want := fmt.Sprintf("#%d  PR#567 review comments", id); len(lines) != 1 || lines[0] != want {
+		t.Errorf("lines = %q, want [%q]", lines, want)
+	}
+}
+
+func TestHookPrompt_ListsAtMostThreeItemsThenTheRest(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	for i := range 4 {
+		store.Add(park.Item{Name: fmt.Sprintf("1234 part %d", i), Remote: testRemote})
+	}
+
+	first := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", "status of 1234"))
+	second := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", "status of 1234"))
+
+	if len(first) != 3 || len(second) != 1 {
+		t.Errorf("got %d then %d lines, want 3 then 1: %q %q", len(first), len(second), first, second)
+	}
+	if got := hookPromptOut(t, store, dir, "s1", "status of 1234"); got != "" {
+		t.Errorf("third call printed %q", got)
+	}
+}
+
+func TestHookPrompt_ShowsEachItemOncePerSession(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "1234: PHP upgrade", Remote: testRemote})
+
+	if hookPromptOut(t, store, dir, "s1", "about 1234") == "" {
+		t.Fatal("first call printed nothing")
+	}
+	if got := hookPromptOut(t, store, dir, "s1", "about 1234"); got != "" {
+		t.Errorf("second call in the same session printed %q", got)
+	}
+	if hookPromptOut(t, store, dir, "s2", "about 1234") == "" {
+		t.Error("a new session printed nothing")
+	}
+}
+
+func TestHookPrompt_RecordsWhatItPrinted(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	a, _ := store.Add(park.Item{Name: "1234 one", Remote: testRemote})
+	b, _ := store.Add(park.Item{Name: "1234 two", Remote: testRemote})
+	store.Add(park.Item{Name: "Unrelated", Remote: testRemote})
+
+	hookPromptOut(t, store, dir, "s1", "about 1234")
+	hookPromptOut(t, store, dir, "s1", "about 1234") // dedup: prints nothing, so records nothing
+
+	if got, want := usageRows(t, store), usageFor(t, store, "surfaced", "prompt-hook", a, b); !reflect.DeepEqual(got, want) {
+		t.Errorf("usage rows = %q, want %q", got, want)
+	}
+}
+
+func TestHookPrompt_SilentWhenNothingMatchesTheName(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "1234: PHP upgrade", Remote: testRemote})
+	store.Add(park.Item{Name: "Body only", Body: "see 4242 and ABC-9000", Remote: testRemote})
+	store.Add(park.Item{Name: "001 leading zero", Remote: testRemote})
+	store.Add(park.Item{Name: "7777 elsewhere", Remote: "https://github.com/other/repo"})
+
+	for name, prompt := range map[string]string{
+		"51 words":     strings.Repeat("word ", 50) + "1234",
+		"no number":    "what about the PHP upgrade?",
+		"two digits":   "what about 12?",
+		"body only":    "what about 4242 and ABC-9000?",
+		"leading zero": "what about 001?",
+		"other remote": "what about 7777?",
+	} {
+		if got := hookPromptOut(t, store, dir, "s1", prompt); got != "" {
+			t.Errorf("%s: printed %q", name, got)
+		}
+	}
+	if got := usageRows(t, store); len(got) != 0 {
+		t.Errorf("silent prompts recorded usage: %q", got)
+	}
+}
+
+func TestHookPrompt_AcceptsFiftyWords(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "1234: PHP upgrade", Remote: testRemote})
+
+	if hookPromptOut(t, store, dir, "s1", strings.Repeat("word ", 49)+"1234") == "" {
+		t.Error("a 50-word prompt printed nothing")
+	}
+}
+
+func TestHookPrompt_SilentOnBadInput(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "1234: PHP upgrade", Remote: testRemote})
+	noRemote := t.TempDir()
+	if out, err := exec.Command("git", "-C", noRemote, "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+
+	for name, payload := range map[string]string{
+		"garbage":             "not json",
+		"empty":               "",
+		"empty prompt":        `{"cwd":"` + dir + `","prompt":""}`,
+		"no prompt":           `{"cwd":"` + dir + `"}`,
+		"no cwd":              `{"prompt":"about 1234"}`,
+		"cwd not a git dir":   `{"cwd":"` + t.TempDir() + `","prompt":"about 1234"}`,
+		"repo with no remote": `{"cwd":"` + noRemote + `","prompt":"about 1234"}`,
+	} {
+		var out bytes.Buffer
+		if err := hookPrompt(store, strings.NewReader(payload), &out); err != nil || out.Len() != 0 {
+			t.Errorf("%s: err = %v, output = %q; want silence", name, err, out.String())
+		}
+	}
+	if got := usageRows(t, store); len(got) != 0 {
+		t.Errorf("bad input recorded usage: %q", got)
+	}
+}
+
+func TestPromptTerms(t *testing.T) {
+	for _, tc := range []struct {
+		prompt string
+		want   []string
+	}{
+		{"what about 1234?", []string{"1234"}},
+		{"post the update on ABC-91", []string{"ABC-91"}},
+		{"fix pr#567", []string{"567"}},
+		{"ABC-740 and 1234", []string{"ABC-740", "1234"}},
+		{"ABC-740 is the same as 740", []string{"ABC-740"}}, // the key's own number adds nothing
+		{"1234 and 1234 again", []string{"1234"}},
+		{"001 and 0123 and 12", nil},
+		{"nothing to see", nil},
+		{strings.Repeat("word ", 50) + "1234", nil},
+	} {
+		if got := promptTerms(tc.prompt); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("promptTerms(%q) = %q, want %q", tc.prompt, got, tc.want)
+		}
+	}
+}
+
+// stdinFrom makes os.Stdin read payload for the rest of the test.
+func stdinFrom(t *testing.T, payload string) {
+	t.Helper()
+	f, err := os.Create(filepath.Join(t.TempDir(), "stdin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(payload); err != nil {
+		t.Fatal(err)
+	}
+	f.Seek(0, 0)
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() { os.Stdin = old; f.Close() })
+}
+
+// Most prompts name no ticket, so the hook must not open the database for them.
+func TestHookPromptCLI_OpensNoDatabaseWithoutTerms(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "park.db")
+	stdinFrom(t, `{"cwd":"/","session_id":"s","prompt":"what is next?"}`)
+
+	if out := captureStdout(t, func() error { return hookPromptCLI(dbPath) }); out != "" {
+		t.Errorf("printed %q", out)
+	}
+	if _, err := os.Stat(dbPath); !os.IsNotExist(err) {
+		t.Errorf("the database was opened: stat err = %v", err)
+	}
+}
+
+func TestHookPromptCLI_SilentWhenDatabaseCannotOpen(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "missing-dir", "park.db")
+	stdinFrom(t, `{"cwd":"/","session_id":"s","prompt":"about 1234"}`)
+
+	if out := captureStdout(t, func() error { return hookPromptCLI(dbPath) }); out != "" {
+		t.Errorf("printed %q", out)
+	}
+}
+
+func TestRunHook_PromptDispatches(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dbPath := filepath.Join(t.TempDir(), "park.db")
+	dir := newTestRepo(t, testRemote)
+	conn, err := db.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := park.New(conn)
+	store.Add(park.Item{Name: "1234: PHP upgrade", Remote: testRemote})
+	conn.Close()
+	stdinFrom(t, `{"cwd":"`+dir+`","session_id":"s","prompt":"about 1234"}`)
+
+	out := captureStdout(t, func() error { return RunHook(dbPath, []string{"prompt"}) })
+
+	if !strings.Contains(out, "1234: PHP upgrade") {
+		t.Errorf("output = %q, want the item", out)
+	}
+}
+
+func TestInstallHook_AddsUserPromptSubmitWhenAsked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+
+	added, err := installHook(path, true)
+	if err != nil || !added {
+		t.Fatalf("installHook = %v, %v; want true, nil", added, err)
+	}
+
+	want := [][2]string{{"", "park hook prompt"}}
+	if got := settingsHooks(t, path, "UserPromptSubmit"); !reflect.DeepEqual(got, want) {
+		t.Errorf("UserPromptSubmit = %v, want %v", got, want)
+	}
+
+	added, err = installHook(path, true)
+	if err != nil || added {
+		t.Errorf("second install = %v, %v; want false, nil", added, err)
+	}
+	if got := settingsHooks(t, path, "UserPromptSubmit"); len(got) != 1 {
+		t.Errorf("UserPromptSubmit = %v, want exactly one entry", got)
+	}
+}
+
+// An install that predates the prompt hook still has to gain it, and keep the
+// UserPromptSubmit hooks the user wrote.
+func TestInstallHook_AddsUserPromptSubmitToExistingInstall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	existing := `{"hooks":{
+  "SessionStart":[{"hooks":[{"type":"command","command":"park hook run"}]}],
+  "PostToolUse":[{"matcher":"Read|Edit|Write|MultiEdit","hooks":[{"type":"command","command":"park hook file"}]}],
+  "UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo mine"}]}]
+}}`
+	if err := os.WriteFile(path, []byte(existing), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	added, err := installHook(path, true)
+	if err != nil || !added {
+		t.Fatalf("upgrade = %v, %v; want true, nil", added, err)
+	}
+
+	want := [][2]string{{"", "echo mine"}, {"", "park hook prompt"}}
+	if got := settingsHooks(t, path, "UserPromptSubmit"); !reflect.DeepEqual(got, want) {
+		t.Errorf("UserPromptSubmit = %v, want %v", got, want)
+	}
+	if got := settingsHooks(t, path, "PostToolUse"); len(got) != 1 {
+		t.Errorf("PostToolUse = %v, want exactly one entry", got)
+	}
+}
+
+func TestInstallHook_SkipsUserPromptSubmitWhenNotAsked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	if _, err := installHook(path, false); err != nil {
+		t.Fatalf("installHook: %v", err)
+	}
+	if got := settingsHooks(t, path, "UserPromptSubmit"); len(got) != 0 {
+		t.Errorf("UserPromptSubmit = %v, want none", got)
+	}
+}
+
+// Items ranked below the first fetch still surface once the better matches
+// have all been shown in the session.
+func TestHookPrompt_EventuallyShowsEveryMatch(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	const n = 25
+	for i := range n {
+		store.Add(park.Item{Name: fmt.Sprintf("1234 part %d", i), Remote: testRemote})
+	}
+	seen := map[string]bool{}
+	for range n {
+		for _, l := range hookPromptLines(t, hookPromptOut(t, store, dir, "s1", "status of 1234")) {
+			seen[l] = true
+		}
+	}
+	if len(seen) != n {
+		t.Errorf("showed %d distinct items over the session, want %d", len(seen), n)
 	}
 }

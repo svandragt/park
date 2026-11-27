@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -43,6 +44,22 @@ const (
 // hookFilePreamble keeps the same "do not act unprompted" clause as hookPreamble.
 const hookFilePreamble = "Parked items about this file; surface them if relevant, do not act unprompted. park show <id> for detail."
 
+// hookPromptCommand is the UserPromptSubmit hook that surfaces items for a
+// ticket the user names in a prompt. Claude Code only, like the file hook.
+const (
+	hookPromptCommand  = "park hook prompt"
+	hookPromptMax      = 3  // items printed per prompt
+	hookPromptMaxWords = 50 // longer prompts are pasted output or summaries, not questions
+)
+
+// hookPromptPreamble keeps the same "do not act unprompted" clause as hookPreamble.
+const hookPromptPreamble = "Parked items for a ticket named in the prompt; surface them if relevant, do not act unprompted. park show <id> for detail."
+
+var (
+	promptKeyRe = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-\d+\b`)
+	promptNumRe = regexp.MustCompile(`\b\d{3,}\b`)
+)
+
 // hookTargets maps agent name to its config file, relative to the home directory.
 // Claude Code and Codex share the same hook schema and wire format.
 var hookTargets = map[string]string{
@@ -56,6 +73,9 @@ func RunHook(dbPath string, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "file" {
 		return hookFileCLI(dbPath)
+	}
+	if len(args) > 0 && args[0] == "prompt" {
+		return hookPromptCLI(dbPath)
 	}
 
 	fs := flag.NewFlagSet("hook", flag.ContinueOnError)
@@ -87,24 +107,27 @@ func printHookConfig() {
 }
 
 Claude Code only: to also surface items when the agent reads or edits a file
-they name, add:
+they name, or when you name a ticket in a prompt, add:
 
 {
   "hooks": {
     "PostToolUse": [
       { "matcher": %q, "hooks": [ { "type": "command", "command": %q } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": %q } ] }
     ]
   }
 }
 
 Merge into the existing arrays — do not replace them.
 Run 'park hook --install' to do this automatically.
-`, filepath.Join("~", hookTargets["claude"]), filepath.Join("~", hookTargets["codex"]), hookCommand, hookFileMatcher, hookFileCommand)
+`, filepath.Join("~", hookTargets["claude"]), filepath.Join("~", hookTargets["codex"]), hookCommand, hookFileMatcher, hookFileCommand, hookPromptCommand)
 }
 
 func installHookFor(agent, settingsPath string) error {
 	// --settings alone cannot tell which agent owns the file, so it gets the
-	// PostToolUse hook only together with --agent claude.
+	// Claude Code hooks only together with --agent claude.
 	if settingsPath != "" {
 		return reportInstall(settingsPath, settingsPath, agent == "claude")
 	}
@@ -137,8 +160,8 @@ func installHookFor(agent, settingsPath string) error {
 	return nil
 }
 
-func reportInstall(name, path string, withFile bool) error {
-	added, err := installHook(path, withFile)
+func reportInstall(name, path string, claude bool) error {
+	added, err := installHook(path, claude)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
@@ -151,12 +174,12 @@ func reportInstall(name, path string, withFile bool) error {
 	return nil
 }
 
-// installHook merges the SessionStart hook, and with withFile the PostToolUse
-// file hook, into the config file at path, preserving every other key and any
-// hooks already registered. Each hook is checked on its own, so a config that
-// has only the SessionStart hook still gains the other. It reports whether an
-// entry was added.
-func installHook(path string, withFile bool) (bool, error) {
+// installHook merges the SessionStart hook, and with claude the PostToolUse
+// file hook and the UserPromptSubmit prompt hook, into the config file at
+// path, preserving every other key and any hooks already registered. Each hook
+// is checked on its own, so a config that has only the SessionStart hook still
+// gains the others. It reports whether an entry was added.
+func installHook(path string, claude bool) (bool, error) {
 	cfg := map[string]any{}
 	data, err := os.ReadFile(path)
 	switch {
@@ -174,8 +197,9 @@ func installHook(path string, withFile bool) (bool, error) {
 	}
 
 	added := addHookEntry(hooks, string(data), "SessionStart", "", hookCommand)
-	if withFile {
+	if claude {
 		added = addHookEntry(hooks, string(data), "PostToolUse", hookFileMatcher, hookFileCommand) || added
+		added = addHookEntry(hooks, string(data), "UserPromptSubmit", "", hookPromptCommand) || added
 	}
 	if !added {
 		return false, nil
@@ -395,6 +419,109 @@ func hookFile(store *park.Store, in io.Reader, out io.Writer) error {
 	}
 	markShown(record, items)
 	_ = store.RecordUsage(itemUIDs(items), "surfaced", "file-hook")
+	return nil
+}
+
+// hookPromptCLI is the UserPromptSubmit hook body. Most prompts name no ticket,
+// so it checks for terms before it opens the database. Every failure is silent.
+func hookPromptCLI(dbPath string) error {
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return nil
+	}
+	if _, terms := decodePrompt(bytes.NewReader(data)); len(terms) == 0 {
+		return nil
+	}
+	conn, err := db.Open(dbPath)
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	return hookPrompt(park.New(conn), bytes.NewReader(data), os.Stdout)
+}
+
+type promptPayload struct {
+	Cwd       string `json:"cwd"`
+	SessionID string `json:"session_id"`
+	Prompt    string `json:"prompt"`
+}
+
+// decodePrompt reads the hook payload and extracts the prompt's terms. It
+// returns no terms for a bad payload, so the caller has nothing to do.
+func decodePrompt(in io.Reader) (promptPayload, []string) {
+	var p promptPayload
+	if err := json.NewDecoder(in).Decode(&p); err != nil || p.Cwd == "" || p.Prompt == "" {
+		return p, nil
+	}
+	return p, promptTerms(p.Prompt)
+}
+
+// promptTerms returns the ticket keys (ABC-91) and numbers of 3 or more digits
+// (1234, pr#567) in a short prompt. It skips a number with a leading zero, which
+// is a file name fragment such as 1-001, and a number that a key already holds.
+func promptTerms(prompt string) []string {
+	if len(strings.Fields(prompt)) > hookPromptMaxWords {
+		return nil
+	}
+	var terms []string
+	seen := map[string]bool{}
+	add := func(t string) {
+		if !seen[t] {
+			seen[t] = true
+			terms = append(terms, t)
+		}
+	}
+	for _, key := range promptKeyRe.FindAllString(prompt, -1) {
+		add(key)
+		seen[key[strings.LastIndex(key, "-")+1:]] = true
+	}
+	for _, n := range promptNumRe.FindAllString(prompt, -1) {
+		if !strings.HasPrefix(n, "0") {
+			add(n)
+		}
+	}
+	return terms
+}
+
+// hookPrompt prints the active items on this repo's remote whose name holds a
+// ticket key or number from the prompt, each at most once per session.
+func hookPrompt(store *park.Store, in io.Reader, out io.Writer) error {
+	payload, terms := decodePrompt(in)
+	if len(terms) == 0 {
+		return nil
+	}
+	remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin"))
+	if remote == "" {
+		return nil
+	}
+	items, err := store.NameMatches(remote, terms, -1) // all matches: the session filter below may drop the best ones
+	if err != nil {
+		return nil
+	}
+
+	record := hookShownPath(payload.SessionID)
+	items = unshown(items, record)
+	if len(items) > hookPromptMax {
+		items = items[:hookPromptMax]
+	}
+	if len(items) == 0 {
+		return nil
+	}
+
+	var lines strings.Builder
+	for _, it := range items {
+		fmt.Fprintf(&lines, "#%d  %s\n", it.ID, it.Name)
+	}
+	if err := json.NewEncoder(out).Encode(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":     "UserPromptSubmit",
+			"additionalContext": hookPromptPreamble + "\n\n" + lines.String(),
+		},
+	}); err != nil {
+		return nil
+	}
+	markShown(record, items)
+	_ = store.RecordUsage(itemUIDs(items), "surfaced", "prompt-hook")
 	return nil
 }
 
