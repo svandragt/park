@@ -955,6 +955,8 @@ func TestPromptTerms(t *testing.T) {
 		{"what about 1234?", []string{"1234"}},
 		{"post the update on ABC-91", []string{"ABC-91"}},
 		{"fix pr#567", []string{"567"}},
+		{"resume park#938", nil},
+		{"park#938 and 1234", []string{"1234"}},
 		{"ABC-740 and 1234", []string{"ABC-740", "1234"}},
 		{"ABC-740 is the same as 740", []string{"ABC-740"}}, // the key's own number adds nothing
 		{"1234 and 1234 again", []string{"1234"}},
@@ -965,6 +967,97 @@ func TestPromptTerms(t *testing.T) {
 		if got := promptTerms(tc.prompt); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("promptTerms(%q) = %q, want %q", tc.prompt, got, tc.want)
 		}
+	}
+}
+
+func TestPromptParkIDs(t *testing.T) {
+	for _, tc := range []struct {
+		prompt string
+		want   []int64
+	}{
+		{"resume park#938", []int64{938}},
+		{"PARK#12 and Park#7 and park#12", []int64{12, 7}},
+		{"pr#567", nil},
+		{"nothing", nil},
+		{strings.Repeat("word ", 50) + "park#1", nil},
+	} {
+		if got := promptParkIDs(tc.prompt); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("promptParkIDs(%q) = %v, want %v", tc.prompt, got, tc.want)
+		}
+	}
+}
+
+func TestHookPrompt_ParkRefShowsItemByID(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "Prompt hook follow-up", Remote: testRemote})
+
+	for _, prompt := range []string{fmt.Sprintf("resume park#%d", id), fmt.Sprintf("PARK#%d", id)} {
+		t.Setenv("TMPDIR", t.TempDir())
+		lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", prompt))
+		if want := fmt.Sprintf("#%d  Prompt hook follow-up", id); len(lines) != 1 || lines[0] != want {
+			t.Errorf("%q: lines = %q, want [%q]", prompt, lines, want)
+		}
+	}
+}
+
+func TestHookPrompt_ParkRefSkipsResolvedItem(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "Finished", Remote: testRemote})
+	if err := store.SetStatus(id, "resolved"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := hookPromptOut(t, store, dir, "s1", fmt.Sprintf("park#%d", id)); got != "" {
+		t.Errorf("printed %q", got)
+	}
+}
+
+func TestHookPrompt_ParkRefShowsItemOnAnotherRemoteOrNoRemote(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "Elsewhere", Remote: "https://github.com/other/repo"})
+	noRemote := t.TempDir()
+	if out, err := exec.Command("git", "-C", noRemote, "init", "--quiet").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+
+	for _, d := range []string{dir, noRemote} {
+		t.Setenv("TMPDIR", t.TempDir())
+		if lines := hookPromptLines(t, hookPromptOut(t, store, d, "s1", fmt.Sprintf("park#%d", id))); len(lines) != 1 {
+			t.Errorf("cwd %s: lines = %q, want one", d, lines)
+		}
+	}
+}
+
+func TestHookPrompt_ParkRefIsNotSearchedAsNumber(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "938 other", Remote: testRemote})
+
+	if got := hookPromptOut(t, store, dir, "s1", "park#938"); got != "" {
+		t.Errorf("printed %q", got)
+	}
+}
+
+func TestHookPrompt_ParkRefItemsComeBeforeNameMatchesAndShowOnce(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "1234 name match", Remote: testRemote})
+	id, _ := store.Add(park.Item{Name: "Named by id", Remote: testRemote})
+
+	lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", fmt.Sprintf("1234 and park#%d", id)))
+	if len(lines) != 2 || lines[0] != fmt.Sprintf("#%d  Named by id", id) {
+		t.Errorf("lines = %q, want the ID item first of two", lines)
+	}
+	if got := hookPromptOut(t, store, dir, "s1", fmt.Sprintf("park#%d", id)); got != "" {
+		t.Errorf("second call printed %q", got)
 	}
 }
 

@@ -199,7 +199,9 @@ The installer also adds `park hook prompt`, a `UserPromptSubmit` hook. When a pr
 words or fewer names a ticket key such as `ABC-123` or a number of three or more digits, such
 as `1234` or `pr#567`, the agent sees up to three active items whose name contains it, one
 line each. Only the item name is matched, so an item that mentions the number in its body
-does not show, and a number that starts with `0` is ignored. Each item shows once per
+does not show, and a number that starts with `0` is ignored. Words shaped like a key or
+number, such as `UTF-8` or `404`, also count, so an item whose name contains them can show. A
+`park#<id>` reference shows that item if it is active. Each item shows once per
 session. Both hooks are installed for Claude Code only; Codex gets only the `SessionStart` hook.
 
 ### See whether parked items get used

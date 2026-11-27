@@ -58,6 +58,7 @@ const hookPromptPreamble = "Parked items for a ticket named in the prompt; surfa
 var (
 	promptKeyRe = regexp.MustCompile(`\b[A-Z][A-Z0-9]+-\d+\b`)
 	promptNumRe = regexp.MustCompile(`\b\d{3,}\b`)
+	parkRefRe   = regexp.MustCompile(`(?i)\bpark#(\d+)\b`)
 )
 
 // hookTargets maps agent name to its config file, relative to the home directory.
@@ -429,7 +430,7 @@ func hookPromptCLI(dbPath string) error {
 	if err != nil {
 		return nil
 	}
-	if _, terms := decodePrompt(bytes.NewReader(data)); len(terms) == 0 {
+	if _, terms, ids := decodePrompt(bytes.NewReader(data)); len(terms) == 0 && len(ids) == 0 {
 		return nil
 	}
 	conn, err := db.Open(dbPath)
@@ -446,14 +447,31 @@ type promptPayload struct {
 	Prompt    string `json:"prompt"`
 }
 
-// decodePrompt reads the hook payload and extracts the prompt's terms. It
-// returns no terms for a bad payload, so the caller has nothing to do.
-func decodePrompt(in io.Reader) (promptPayload, []string) {
+// decodePrompt reads the hook payload and extracts the prompt's terms and park
+// item IDs. It returns neither for a bad payload, so the caller has nothing to do.
+func decodePrompt(in io.Reader) (promptPayload, []string, []int64) {
 	var p promptPayload
 	if err := json.NewDecoder(in).Decode(&p); err != nil || p.Cwd == "" || p.Prompt == "" {
-		return p, nil
+		return p, nil, nil
 	}
-	return p, promptTerms(p.Prompt)
+	return p, promptTerms(p.Prompt), promptParkIDs(p.Prompt)
+}
+
+// promptParkIDs returns the IDs named as park#<id> in a short prompt, in order.
+func promptParkIDs(prompt string) []int64 {
+	if len(strings.Fields(prompt)) > hookPromptMaxWords {
+		return nil
+	}
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, m := range parkRefRe.FindAllStringSubmatch(prompt, -1) {
+		id, err := strconv.ParseInt(m[1], 10, 64)
+		if err == nil && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // promptTerms returns the ticket keys (ABC-91) and numbers of 3 or more digits
@@ -463,6 +481,7 @@ func promptTerms(prompt string) []string {
 	if len(strings.Fields(prompt)) > hookPromptMaxWords {
 		return nil
 	}
+	prompt = parkRefRe.ReplaceAllString(prompt, " ")
 	var terms []string
 	seen := map[string]bool{}
 	add := func(t string) {
@@ -486,17 +505,31 @@ func promptTerms(prompt string) []string {
 // hookPrompt prints the active items on this repo's remote whose name holds a
 // ticket key or number from the prompt, each at most once per session.
 func hookPrompt(store *park.Store, in io.Reader, out io.Writer) error {
-	payload, terms := decodePrompt(in)
+	payload, terms, ids := decodePrompt(in)
+	if len(terms) == 0 && len(ids) == 0 {
+		return nil
+	}
+	var items []park.Item
+	shown := map[int64]bool{}
+	for _, id := range ids {
+		// Named explicitly, so any remote counts.
+		if it, err := store.Get(id); err == nil && it != nil && it.Status == "active" {
+			shown[it.ID] = true
+			items = append(items, *it)
+		}
+	}
 	if len(terms) == 0 {
-		return nil
-	}
-	remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin"))
-	if remote == "" {
-		return nil
-	}
-	items, err := store.NameMatches(remote, terms, -1) // all matches: the session filter below may drop the best ones
-	if err != nil {
-		return nil
+		// park#<id> only: no git call needed.
+	} else if remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin")); remote != "" {
+		matches, err := store.NameMatches(remote, terms, -1) // all matches: the session filter below may drop the best ones
+		if err != nil {
+			return nil
+		}
+		for _, it := range matches {
+			if !shown[it.ID] {
+				items = append(items, it)
+			}
+		}
 	}
 
 	record := hookShownPath(payload.SessionID)

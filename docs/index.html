@@ -274,7 +274,7 @@ Children: 0/1 done
 2 Q3 release
 1 Fix login redirect loop [auth,ABC-123]</pre></div>
   <p>In Claude Code, a second hook runs when the agent reads or edits a file. If an active item names that file, the agent sees up to five matching items and can run <code>park show</code> for detail.</p>
-  <p>A third hook runs when you submit a prompt of 50 words or fewer that names a ticket key such as <code>ABC-123</code> or a number of three or more digits, such as <code>1234</code>. The agent sees up to three active items whose name contains it, once per session. Codex gets only the session-start hook.</p>
+  <p>A third hook runs when you submit a prompt of 50 words or fewer that names a ticket key such as <code>ABC-123</code> or a number of three or more digits, such as <code>1234</code>. The agent sees up to three active items whose name contains it, once per session. Words shaped like a key or number, such as <code>UTF-8</code> or <code>404</code>, also count, so an item whose name contains them can show. A <code>park#&lt;id&gt;</code> reference shows that item if it is active. Codex gets only the session-start hook.</p>
   <h3>Let the agent park for you</h3>
   <p>The repository includes a Claude Code skill. With it installed, you can say "park this", "show parked" or "work on #2".</p>
   <div class="term"><div class="term-head">Terminal, from a park checkout<button class="copy">Copy</button></div><pre><span class="p">$ </span>mkdir -p ~/.claude/skills/park
