@@ -1097,6 +1097,52 @@ func TestHookPrompt_ParkRefRecordsNoUsageButNameMatchDoes(t *testing.T) {
 	}
 }
 
+func TestHookPrompt_ParkRefItemsAreNotCappedButNameMatchesAre(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	var ids []int64
+	for i := range 4 {
+		id, _ := store.Add(park.Item{Name: fmt.Sprintf("Named by id %d", i), Remote: testRemote})
+		ids = append(ids, id)
+	}
+	var byName []int64
+	for i := range 2 {
+		id, _ := store.Add(park.Item{Name: fmt.Sprintf("1234 match %d", i), Remote: testRemote})
+		byName = append(byName, id)
+	}
+	prompt := fmt.Sprintf("1234 park#%d park#%d park#%d park#%d", ids[0], ids[1], ids[2], ids[3])
+
+	lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", prompt))
+	if len(lines) != 6 {
+		t.Fatalf("lines = %q, want 6", lines)
+	}
+	for i, id := range ids {
+		if want := fmt.Sprintf("#%d  Named by id %d", id, i); lines[i] != want {
+			t.Errorf("line %d = %q, want %q", i, lines[i], want)
+		}
+	}
+	want := usageFor(t, store, "surfaced", "prompt-hook", byName...)
+	if got := usageRows(t, store); !reflect.DeepEqual(got, want) {
+		t.Errorf("usage = %q, want %q", got, want)
+	}
+}
+
+func TestHookPrompt_CapsNameMatchesAtThreeBesideParkRefs(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "Named by id", Remote: testRemote})
+	for i := range 4 {
+		store.Add(park.Item{Name: fmt.Sprintf("1234 match %d", i), Remote: testRemote})
+	}
+
+	lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", fmt.Sprintf("1234 park#%d", id)))
+	if len(lines) != 4 {
+		t.Errorf("lines = %q, want 1 ID line and 3 name lines", lines)
+	}
+}
+
 // stdinFrom makes os.Stdin read payload for the rest of the test.
 func stdinFrom(t *testing.T, payload string) {
 	t.Helper()
@@ -1232,5 +1278,22 @@ func TestHookPrompt_EventuallyShowsEveryMatch(t *testing.T) {
 	}
 	if len(seen) != n {
 		t.Errorf("showed %d distinct items over the session, want %d", len(seen), n)
+	}
+}
+
+// An item named as park#<id> that also matches a term prints once and
+// records no usage row.
+func TestHookPrompt_ParkRefAndNameMatchPrintOnce(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "1234 both ways", Remote: testRemote})
+
+	lines := hookPromptLines(t, hookPromptOut(t, store, dir, "s1", fmt.Sprintf("1234 and park#%d", id)))
+	if len(lines) != 1 {
+		t.Errorf("lines = %q, want one", lines)
+	}
+	if got := usageRows(t, store); len(got) != 0 {
+		t.Errorf("usage = %v, want none", got)
 	}
 }

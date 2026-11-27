@@ -48,7 +48,7 @@ const hookFilePreamble = "Parked items about this file; surface them if relevant
 // ticket the user names in a prompt. Claude Code only, like the file hook.
 const (
 	hookPromptCommand  = "park hook prompt"
-	hookPromptMax      = 3  // items printed per prompt
+	hookPromptMax      = 3  // name matches printed per prompt; park#<id> items are not capped
 	hookPromptMaxWords = 50 // longer prompts are pasted output or summaries, not questions
 )
 
@@ -502,8 +502,9 @@ func promptTerms(prompt string) []string {
 	return terms
 }
 
-// hookPrompt prints the active items on this repo's remote whose name holds a
-// ticket key or number from the prompt, each at most once per session.
+// hookPrompt prints the active items the prompt names as park#<id>, each time,
+// then up to hookPromptMax active items on this repo's remote whose name or
+// tags hold a ticket key or number from the prompt, each once per session.
 func hookPrompt(store *park.Store, in io.Reader, out io.Writer) error {
 	payload, terms, ids := decodePrompt(in)
 	if len(terms) == 0 && len(ids) == 0 {
@@ -533,10 +534,10 @@ func hookPrompt(store *park.Store, in io.Reader, out io.Writer) error {
 		}
 	}
 
-	items = append(items, named...)
-	if len(items) > hookPromptMax {
-		items = items[:hookPromptMax]
+	if len(named) > hookPromptMax {
+		named = named[:hookPromptMax]
 	}
+	items = append(items, named...)
 	if len(items) == 0 {
 		return nil
 	}

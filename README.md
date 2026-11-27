@@ -197,12 +197,13 @@ session.
 
 The installer also adds `park hook prompt`, a `UserPromptSubmit` hook. When a prompt of 50
 words or fewer names a ticket key such as `ABC-123` or a number of three or more digits, such
-as `1234` or `pr#567`, the agent sees up to three active items whose name or tags contain it, one
-line each. The hook matches only the item name and tags, so an item that mentions the number in its
-body does not show, and it ignores a number that starts with `0`. Words shaped like a key or
-number, such as `UTF-8` or `404`, also count, so an item whose name contains them can show. A
-`park#<id>` reference shows that item if it is active, each time you name it. Other items show once per
-session. The installer adds both hooks for Claude Code only; Codex gets only the `SessionStart` hook.
+as `1234` or `pr#567`, the agent sees up to three active items whose name or tags contain it,
+one line each. The hook does not search item bodies, and it ignores a number that starts with
+`0`. Words shaped like a key or number also count, such as `UTF-8`, `404`, a year such as
+`2026` or a port such as `8080`, so an item whose name contains them can show. Key and number
+matches show once per session. A `park#<id>` reference in the prompt shows that item if it is
+active, each time you name it. The installer adds both hooks for Claude Code only; Codex gets
+only the `SessionStart` hook.
 
 ### See whether parked items get used
 
@@ -224,8 +225,8 @@ view, resolve or archive is credited to the way the item was most recently surfa
 archive, for example to correct a `park done`, counts in both shares, so the shares can
 add up to more than 100%.
 
-The installer merges into any existing `SessionStart`, `PostToolUse` and `UserPromptSubmit` hooks rather than
-replacing them.
+The installer merges into any existing `SessionStart`, `PostToolUse` and
+`UserPromptSubmit` hooks rather than replacing them.
 Hooks load at session start, so the change takes effect next session; in Claude Code,
 `/hooks` forces a reload.
 
