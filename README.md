@@ -46,7 +46,7 @@ park list --status resolved        # resolved items
 park list --remote github.com/org/repo  # filter by repo (SSH or HTTPS format)
 park list --branch main            # filter by branch
 park list --tag auth               # filter by tag
-park list --type bug               # filter by type (task/project/bug/feature/chore/docs)
+park list --type bug               # filter by type (task/project/bug/feature/chore/docs/reference)
 park list --parent 240             # children of #240, with a done count in the header
 park search "JWT"                  # full-text search (porter stemming, active items only)
 park search --status all "JWT"     # search across all statuses
