@@ -92,4 +92,4 @@ func formatItems(items []park.Item) string {
 	return b.String()
 }
 
-var itemTypes = []string{"task", "project", "bug", "feature", "chore", "docs"}
+var itemTypes = []string{"task", "project", "bug", "feature", "chore", "docs", "reference"}

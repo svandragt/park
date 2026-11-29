@@ -43,7 +43,7 @@ A finding raised mid-task costs attention whether or not it's acted on; a list a
 | `--why` | Why this matters / what the end goal is |
 | `--how` | Concrete next step to resume from here |
 | `--tags` | The exact ticket key(s) when the item belongs to a ticket (`ABC-818,ABC-817`), plus optional keywords (language, area, feature name). A ticket can have several items. |
-| `--type` | Optional: `task` (default), `project` (a milestone), `bug`, `feature`, `chore`, `docs` |
+| `--type` | Always set it. `bug`: something is broken. `chore`: maintenance with no behaviour change (dependency bump, cleanup, CI, config). `feature`: new behaviour. `docs`: documentation or wiki. `reference`: knowledge to keep, with no action. `task`: a one-off action that fits none of these, such as a check after a deploy or a wait on a review. `project` marks a milestone. Without the flag the CLI stores `task`, which hides what the item is. |
 | `--parent` | Optional: id of a parent item, such as a milestone (`240`, `#240` or `-` for the most recent) |
 | `--remote` | Optional: file under this git remote URL instead of the current repo's (no branch is stored) |
 
@@ -53,7 +53,7 @@ Git remote, branch, device, and timestamp are auto-detected by the CLI.
 
 ```bash
 # Park current context
-park add --name "..." --desc "..." --body "..." --why "..." --how "..."
+park add --name "..." --desc "..." --body "..." --why "..." --how "..." --type bug
 
 # List active items (default)
 park list
@@ -119,7 +119,8 @@ park add \
   --desc "Replacing session token storage for compliance" \
   --body "In pkg/auth/middleware.go:47 — replacing cookie store with encrypted JWT. Half-done: handler updated, tests not yet." \
   --why "Legal flagged current session token storage" \
-  --how "Finish updating TestAuthMiddleware, then run go test ./pkg/auth/..."
+  --how "Finish updating TestAuthMiddleware, then run go test ./pkg/auth/..." \
+  --type chore
 ```
 
 Then reports: `parked #3: Refactoring auth middleware`
@@ -156,7 +157,7 @@ Then reports: `parked #3: Refactoring auth middleware`
    | `--why` | Inferred motivation: what problem does this fix, or what value does it add? |
    | `--how` | Concrete first step to start working on this issue |
    | `--tags` | Label names normalized (lowercase, hyphens→underscores) plus any inferred keywords |
-   | `--type` | Inferred from labels: `bug`, `feature`, `chore`, `docs` — default `task`; `project` marks a milestone |
+   | `--type` | Inferred from labels: `bug`, `feature`, `chore`, `docs`; otherwise choose one as described under the `--type` row above. `project` marks a milestone |
 
    ```bash
    park add --name "..." --desc "..." --body "..." --why "..." --how "..." --tags "..." --type "..."
