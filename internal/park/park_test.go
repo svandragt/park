@@ -2,6 +2,7 @@ package park_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -633,11 +634,16 @@ func TestAdd_StoresDueAndReadsItBackEverywhere(t *testing.T) {
 	if p, _ := s.Get(plain); p.Due != "" {
 		t.Errorf("an item without a date has due = %q", p.Due)
 	}
-	listed, _ := s.List(park.ListFilter{Status: "active"})
-	for _, it := range listed {
-		if it.ID == id && it.Due != "2026-12-12" {
-			t.Errorf("List: due = %q", it.Due)
-		}
+	listed, err := s.List(park.ListFilter{Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(listed, func(it park.Item) bool { return it.ID == id })
+	if i < 0 {
+		t.Fatalf("List omitted dated item %d", id)
+	}
+	if listed[i].Due != "2026-12-12" {
+		t.Errorf("List: due = %q", listed[i].Due)
 	}
 	found, _ := s.Search("dated", park.ListFilter{})
 	if len(found) != 1 || found[0].Due != "2026-12-12" {

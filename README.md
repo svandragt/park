@@ -187,7 +187,7 @@ so more items fit in the part of the context the agent reads. To keep every tag,
 hook command to `park hook run --compact=false`. Items whose due date is today or earlier come first, in a `Due:` block that lists such items for this repo and items filed with no remote (the 5 most overdue; the rest join the ranked list), so a no-remote item reaches you in every session. A line ends with the due date when the item has one. The agent runs `park search` or
 `park list --tag` for the detail. You also
 see a short summary of the parked items, so you know the hook ran. It
-prints nothing when there is no database, or when there is no remote or nothing parked and nothing is due — a session that
+prints nothing when there is no database, or when this repo has no active items and no unfiled items are due — a session that
 opens with a hook error is worse than one with no hook.
 
 For Claude Code, the installer also adds `park hook file`, a `PostToolUse` hook on `Read`,

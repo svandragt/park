@@ -334,10 +334,10 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	// the agent silently.
 	var counts []string
 	if len(due) > 0 {
-		counts = append(counts, fmt.Sprintf("%d due", len(due)))
+		counts = append(counts, fmt.Sprintf("%d due", len(due)+len(overflow)))
 	}
-	if len(items) > 0 {
-		counts = append(counts, fmt.Sprintf("%d parked item(s)", len(items)))
+	if other := len(items) - len(overflow); other > 0 {
+		counts = append(counts, fmt.Sprintf("%d parked item(s)", other))
 	}
 	recap := "park: " + strings.Join(counts, ", ")
 	// Claude Code shows the agent only the first 2 KB of hook output, so

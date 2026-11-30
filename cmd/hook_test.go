@@ -974,7 +974,7 @@ func TestHookRun_DueBlockCapsAtFive(t *testing.T) {
 		if n := strings.Count(due, "own"); n != 5 {
 			t.Errorf("remote %q: Due block has %d items, want 5:\n%s", remote, n, ctx)
 		}
-		if rec := hookRecap(t, store, dir); !strings.HasPrefix(rec, "park: 5 due, 2 parked item(s)") {
+		if rec := hookRecap(t, store, dir); !strings.HasPrefix(rec, "park: 7 due\n") {
 			t.Errorf("remote %q: recap = %q", remote, rec)
 		}
 	}
