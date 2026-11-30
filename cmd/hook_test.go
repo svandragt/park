@@ -974,8 +974,24 @@ func TestHookRun_DueBlockCapsAtFive(t *testing.T) {
 		if n := strings.Count(due, "own"); n != 5 {
 			t.Errorf("remote %q: Due block has %d items, want 5:\n%s", remote, n, ctx)
 		}
-		if rec := hookRecap(t, store, dir); !strings.HasPrefix(rec, "park: 5 due, 2 parked item(s) here") {
+		if rec := hookRecap(t, store, dir); !strings.HasPrefix(rec, "park: 5 due, 2 parked item(s)") {
 			t.Errorf("remote %q: recap = %q", remote, rec)
 		}
+	}
+}
+
+func TestHookRun_UnfiledOverflowRanksWithRepoItems(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "older repo item", Remote: testRemote})
+	for range 5 {
+		store.Add(park.Item{Name: "overdue", Due: "2026-11-01"})
+	}
+	store.Add(park.Item{Name: "newer unfiled item", Due: "2026-11-02"})
+
+	ctx := hookContext(t, store, dir, true)
+	first, second := strings.Index(ctx, "newer unfiled item"), strings.Index(ctx, "older repo item")
+	if first < 0 || second < first {
+		t.Fatalf("expected newer unfiled reminder before older repo item:\n%s", ctx)
 	}
 }

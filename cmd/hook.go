@@ -23,10 +23,10 @@ const hookCommand = "park hook run"
 // hookPreamble frames the item list for the agent. The "do not act on it
 // unprompted" clause is load-bearing: without it a parked item reads as a
 // to-do list and the agent starts working on it.
-const hookPreamble = "Parked work for this project (park CLI). Surface anything relevant to the task at hand; do not act on it unprompted. This list shows names and tags only, so before you start a task, run park search <keywords> and, for a ticket, park list --tag <KEY>. Use park show <id> for detail."
+const hookPreamble = "Parked items for this session (park CLI). Surface anything relevant to the task at hand; do not act on it unprompted. This list shows names, tags and optional due dates, so before you start a task, run park search <keywords> and, for a ticket, park list --tag <KEY>. Use park show <id> for detail."
 
 // hookPreambleCompact says the same in fewer bytes, for the compact index.
-const hookPreambleCompact = "Parked items here (id name [tags]). Surface anything relevant; do not act on it unprompted. Before a task: park search <words>; for a ticket, park list --tag <KEY>; park show <id> for detail."
+const hookPreambleCompact = "Parked items for this session (id name [tags] [due date]). Surface anything relevant; do not act on it unprompted. Before a task: park search <words>; for a ticket, park list --tag <KEY>; park show <id> for detail."
 
 // hookContextLimit is how many bytes of additionalContext Claude Code shows
 // the agent; park stats counts only the items inside it as surfaced.
@@ -317,9 +317,17 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	items = ranked
 	branch := gitOutput("-C", payload.Cwd, "branch", "--show-current")
 	key := ticketKey(branch)
-	// Stable, so each rank keeps List's newest-first order.
+	// Match List's newest-first order within each rank, including unfiled overflow.
 	sort.SliceStable(items, func(i, j int) bool {
-		return hookRank(items[i], branch, key, today) < hookRank(items[j], branch, key, today)
+		a, b := items[i], items[j]
+		ri, rj := hookRank(a, branch, key, today), hookRank(b, branch, key, today)
+		if ri != rj {
+			return ri < rj
+		}
+		if !a.UpdatedAt.Equal(b.UpdatedAt) {
+			return a.UpdatedAt.After(b.UpdatedAt)
+		}
+		return a.ID > b.ID
 	})
 
 	// systemMessage is the only field the user sees; additionalContext reaches
@@ -329,7 +337,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		counts = append(counts, fmt.Sprintf("%d due", len(due)))
 	}
 	if len(items) > 0 {
-		counts = append(counts, fmt.Sprintf("%d parked item(s) here", len(items)))
+		counts = append(counts, fmt.Sprintf("%d parked item(s)", len(items)))
 	}
 	recap := "park: " + strings.Join(counts, ", ")
 	// Claude Code shows the agent only the first 2 KB of hook output, so
