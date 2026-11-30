@@ -29,6 +29,7 @@ func RunEdit(store *park.Store, args []string) error {
 	status := fs.String("status", "", "new status (active/resolved/archived)")
 	parentRef := fs.String("parent", "", "new parent item id (#240, 240 or - for most recent; empty clears)")
 	remote := fs.String("remote", "", "new git remote URL; also clears the branch; empty clears both")
+	due := fs.String("due", "", "new due date (YYYY-MM-DD; empty clears)")
 
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -64,6 +65,8 @@ func RunEdit(store *park.Store, args []string) error {
 		case "remote":
 			v, empty := normalizeRemote(*remote), ""
 			f.Remote, f.Branch = &v, &empty
+		case "due":
+			f.Due = due
 		}
 	})
 
@@ -98,6 +101,12 @@ func RunEdit(store *park.Store, args []string) error {
 			return fmt.Errorf("#%d cannot be its own parent", id)
 		}
 		f.Parent = &uid
+	}
+
+	if f.Due != nil {
+		if err := validateDue(*f.Due); err != nil {
+			return err
+		}
 	}
 
 	if statusSet {

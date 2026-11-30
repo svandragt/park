@@ -362,3 +362,52 @@ func TestOpen_SetsBusyTimeout(t *testing.T) {
 		t.Fatalf("busy_timeout = %d ms, want at least 1000", ms)
 	}
 }
+
+// A database from before due dates gets the column with an empty default,
+// and opening it a second time does not fail on the existing column.
+func TestMigrate_AddsDueColumn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old_due.db")
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := conn.Exec(`
+CREATE TABLE parks (
+	id           INTEGER PRIMARY KEY,
+	name         TEXT NOT NULL,
+	description  TEXT NOT NULL DEFAULT '',
+	type         TEXT NOT NULL DEFAULT 'task',
+	body         TEXT NOT NULL DEFAULT '',
+	why          TEXT NOT NULL DEFAULT '',
+	how_to_apply TEXT NOT NULL DEFAULT '',
+	remote       TEXT NOT NULL DEFAULT '',
+	branch       TEXT NOT NULL DEFAULT '',
+	tags         TEXT NOT NULL DEFAULT '',
+	status       TEXT NOT NULL DEFAULT 'active',
+	device       TEXT NOT NULL DEFAULT '',
+	uid          TEXT NOT NULL DEFAULT '',
+	parent       TEXT NOT NULL DEFAULT '',
+	created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at   DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO parks (name) VALUES ('old');
+`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	conn.Close()
+
+	for range 2 {
+		conn, err = Open(path)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		var due string
+		if err := conn.QueryRow(`SELECT due FROM parks WHERE name = 'old'`).Scan(&due); err != nil {
+			t.Fatalf("select due: %v", err)
+		}
+		if due != "" {
+			t.Errorf("due = %q, want empty", due)
+		}
+		conn.Close()
+	}
+}

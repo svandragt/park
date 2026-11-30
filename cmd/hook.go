@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/svandragt/park/internal/db"
 	"github.com/svandragt/park/internal/park"
@@ -229,7 +230,7 @@ func hookRunCLI(dbPath string, args []string) error {
 		return nil
 	}
 	defer conn.Close()
-	return hookRun(park.New(conn), os.Stdin, os.Stdout, compact)
+	return hookRun(park.New(conn), os.Stdin, os.Stdout, compact, time.Now().Format("2006-01-02"))
 }
 
 // hookRunCompact parses the flags of park hook run.
@@ -259,7 +260,7 @@ func compactTags(name, tags string) string {
 	return strings.Join(keep, ",")
 }
 
-func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error {
+func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today string) error {
 	var payload struct {
 		Cwd string `json:"cwd"`
 	}
@@ -270,25 +271,47 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error
 		return nil
 	}
 
-	remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin"))
-	if remote == "" {
+	// Due items come from every remote, so a session in a repo with nothing
+	// parked, or with no remote at all, still sees them on their date.
+	var items []park.Item
+	if remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin")); remote != "" {
+		var err error
+		if items, err = store.List(park.ListFilter{Status: "active", Remote: remote}); err != nil {
+			return nil
+		}
+	}
+	due, err := store.Due(today)
+	if err != nil || len(items)+len(due) == 0 {
 		return nil
 	}
-
-	items, err := store.List(park.ListFilter{Status: "active", Remote: remote})
-	if err != nil || len(items) == 0 {
-		return nil
+	inDue := map[string]bool{}
+	for _, it := range due {
+		inDue[it.UID] = true
 	}
+	var ranked []park.Item
+	for _, it := range items {
+		if !inDue[it.UID] {
+			ranked = append(ranked, it)
+		}
+	}
+	items = ranked
 	branch := gitOutput("-C", payload.Cwd, "branch", "--show-current")
 	key := ticketKey(branch)
 	// Stable, so each rank keeps List's newest-first order.
 	sort.SliceStable(items, func(i, j int) bool {
-		return hookRank(items[i], branch, key) < hookRank(items[j], branch, key)
+		return hookRank(items[i], branch, key, today) < hookRank(items[j], branch, key, today)
 	})
 
 	// systemMessage is the only field the user sees; additionalContext reaches
 	// the agent silently.
-	recap := fmt.Sprintf("park: %d parked item(s) here", len(items))
+	var counts []string
+	if len(due) > 0 {
+		counts = append(counts, fmt.Sprintf("%d due", len(due)))
+	}
+	if len(items) > 0 {
+		counts = append(counts, fmt.Sprintf("%d parked item(s) here", len(items)))
+	}
+	recap := "park: " + strings.Join(counts, ", ")
 	// Claude Code shows the agent only the first 2 KB of hook output, so
 	// one line per item keeps more items inside it.
 	preamble, line, sep := hookPreamble, "#%d  %s", "  "
@@ -297,7 +320,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error
 	}
 	var index strings.Builder
 	var seen []string
-	for _, it := range items {
+	write := func(it park.Item) {
 		recap += fmt.Sprintf("\n  #%d  %s", it.ID, it.Name)
 		fmt.Fprintf(&index, line, it.ID, it.Name)
 		tags := it.Tags
@@ -307,10 +330,25 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error
 		if tags != "" {
 			fmt.Fprintf(&index, "%s[%s]", sep, tags)
 		}
+		if it.Due != "" {
+			fmt.Fprintf(&index, " due %s", it.Due)
+		}
 		if len(preamble)+len("\n\n")+index.Len() <= hookContextLimit {
 			seen = append(seen, it.UID)
 		}
 		index.WriteString("\n")
+	}
+	if len(due) > 0 {
+		index.WriteString("Due:\n")
+		for _, it := range due {
+			write(it)
+		}
+		if len(items) > 0 {
+			index.WriteString("\n")
+		}
+	}
+	for _, it := range items {
+		write(it)
 	}
 
 	if err := json.NewEncoder(out).Encode(map[string]any{
@@ -463,10 +501,17 @@ func ticketKey(branch string) string {
 	return ""
 }
 
-// hookRank puts items on the session's branch first, then items tagged with
-// its ticket key, then the rest. The 2 KB limit cuts the list, so order decides
-// what the agent sees.
-func hookRank(it park.Item, branch, key string) int {
+// hookRank puts items due today or earlier first, then items on the session's
+// branch, then items tagged with its ticket key, then the rest, and items due
+// after today last. The 2 KB limit cuts the list, so order decides what the
+// agent sees. today is a YYYY-MM-DD string, so dates compare as text.
+func hookRank(it park.Item, branch, key, today string) int {
+	if it.Due != "" {
+		if it.Due <= today {
+			return -1
+		}
+		return 3
+	}
 	if branch != "" && it.Branch == branch {
 		return 0
 	}

@@ -198,3 +198,54 @@ func TestFold_PersistsOffsetsSoRefoldIsIncremental(t *testing.T) {
 		t.Fatalf("second fold applied = %d, want 0 (offset should have advanced)", applied)
 	}
 }
+
+func TestFold_AppliesDueFromAddAndEdit(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	uid := synclog.NewULID()
+	for _, ev := range []synclog.Event{
+		{UID: uid, Op: "add", TS: "2026-01-01T00:00:00Z", Device: "host1", Fields: map[string]any{"name": "a", "due": "2026-12-12"}},
+		{UID: uid, Op: "edit", TS: "2026-01-01T00:00:01Z", Device: "host1", Fields: map[string]any{"due": "2027-01-15"}},
+	} {
+		if err := synclog.Append(dir, "host1", ev); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+	}
+
+	if _, err := s.Fold(dir); err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+	it, err := s.GetByUID(uid)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if it.Due != "2027-01-15" {
+		t.Errorf("due = %q, want the edit's 2027-01-15", it.Due)
+	}
+
+	// An edit with an empty due clears it.
+	if err := synclog.Append(dir, "host1", synclog.Event{UID: uid, Op: "edit", TS: "2026-01-01T00:00:02Z", Fields: map[string]any{"due": ""}}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if _, err := s.Fold(dir); err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+	if it, _ := s.GetByUID(uid); it.Due != "" {
+		t.Errorf("due after clearing edit = %q", it.Due)
+	}
+}
+
+func TestFold_AddWithDueOnFreshStore(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	uid := synclog.NewULID()
+	if err := synclog.Append(dir, "host1", synclog.Event{UID: uid, Op: "add", TS: "2026-01-01T00:00:00Z", Fields: map[string]any{"name": "a", "due": "2026-12-12"}}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if _, err := s.Fold(dir); err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+	if it, _ := s.GetByUID(uid); it == nil || it.Due != "2026-12-12" {
+		t.Errorf("due = %+v, want 2026-12-12", it)
+	}
+}

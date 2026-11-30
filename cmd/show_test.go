@@ -78,3 +78,18 @@ func TestRunShow_RecordsViewed(t *testing.T) {
 		})
 	}
 }
+
+func TestRunShow_PrintsDueWhenSet(t *testing.T) {
+	s := newTestStore(t)
+	dated, _ := s.Add(park.Item{Name: "dated", Due: "2026-12-12"})
+	plain, _ := s.Add(park.Item{Name: "plain"})
+
+	out := captureStdout(t, func() error { return RunShow(s, []string{fmt.Sprint(dated)}) })
+	if !strings.Contains(out, "due 2026-12-12") {
+		t.Errorf("output missing the due date:\n%s", out)
+	}
+	out = captureStdout(t, func() error { return RunShow(s, []string{fmt.Sprint(plain)}) })
+	if strings.Contains(out, "due") {
+		t.Errorf("an item without a date printed a due line:\n%s", out)
+	}
+}

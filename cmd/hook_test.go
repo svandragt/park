@@ -17,6 +17,9 @@ import (
 	"github.com/svandragt/park/internal/park"
 )
 
+// hookTestToday is the date every hookRun test treats as today.
+const hookTestToday = "2026-11-30"
+
 // newTestRepo creates a git repo with the given origin remote and returns its path.
 func newTestRepo(t *testing.T, remote string) string {
 	t.Helper()
@@ -76,7 +79,7 @@ func TestHookRun_EmitsSessionContext(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true); err != nil {
+	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true, hookTestToday); err != nil {
 		t.Fatalf("hookRun: %v", err)
 	}
 
@@ -193,7 +196,7 @@ func TestRunHook_CompactFlag(t *testing.T) {
 func hookContext(t *testing.T, store *park.Store, dir string, compact bool) string {
 	t.Helper()
 	var out bytes.Buffer
-	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, compact); err != nil {
+	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, compact, hookTestToday); err != nil {
 		t.Fatalf("hookRun: %v", err)
 	}
 	var got struct {
@@ -263,7 +266,7 @@ func TestHookRun_SilentWhenNothingParked(t *testing.T) {
 	dir := newTestRepo(t, "https://github.com/svandragt/park")
 
 	var out bytes.Buffer
-	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true); err != nil {
+	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true, hookTestToday); err != nil {
 		t.Fatalf("hookRun: %v", err)
 	}
 	if out.Len() != 0 {
@@ -276,7 +279,7 @@ func TestHookRun_SilentOutsideGitRepo(t *testing.T) {
 	dir := t.TempDir()
 
 	var out bytes.Buffer
-	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true); err != nil {
+	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true, hookTestToday); err != nil {
 		t.Fatalf("hookRun: %v", err)
 	}
 	if out.Len() != 0 {
@@ -288,7 +291,7 @@ func TestHookRun_SilentOnGarbagePayload(t *testing.T) {
 	store := newTestStore(t)
 
 	var out bytes.Buffer
-	if err := hookRun(store, strings.NewReader("not json"), &out, true); err != nil {
+	if err := hookRun(store, strings.NewReader("not json"), &out, true, hookTestToday); err != nil {
 		t.Fatalf("hookRun: %v", err)
 	}
 	if out.Len() != 0 {
@@ -747,5 +750,169 @@ func TestTicketKey(t *testing.T) {
 		if got := ticketKey(branch); got != want {
 			t.Errorf("ticketKey(%q) = %q, want %q", branch, got, want)
 		}
+	}
+}
+
+func TestHookRank_DueDatesOutrankEverythingAndFutureOnesSink(t *testing.T) {
+	const today = "2026-11-30"
+	for _, tc := range []struct {
+		name string
+		it   park.Item
+		want int
+	}{
+		{"overdue beats the branch", park.Item{Branch: "b", Due: "2026-11-01"}, -1},
+		{"due today", park.Item{Due: "2026-11-30"}, -1},
+		{"future sinks below plain items", park.Item{Due: "2026-12-01"}, 3},
+		{"future sinks below the branch", park.Item{Branch: "b", Due: "2026-12-01"}, 3},
+		{"future sinks below the ticket key", park.Item{Tags: "ABC-1", Due: "2026-12-01"}, 3},
+		{"no date on the branch", park.Item{Branch: "b"}, 0},
+		{"no date with the ticket key", park.Item{Tags: "x,abc-1"}, 1},
+		{"no date, nothing else", park.Item{}, 2},
+	} {
+		if got := hookRank(tc.it, "b", "ABC-1", today); got != tc.want {
+			t.Errorf("%s: hookRank = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestHookRun_PreviewLineShowsDueDate(t *testing.T) {
+	for _, compact := range []bool{true, false} {
+		t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
+			store := newTestStore(t)
+			dir := newTestRepo(t, testRemote)
+			store.Add(park.Item{Name: "later", Remote: testRemote, Tags: "t1", Due: "2026-12-12"})
+			store.Add(park.Item{Name: "undated", Remote: testRemote})
+
+			ctx := hookContext(t, store, dir, compact)
+
+			if !strings.Contains(ctx, "later") || !strings.Contains(ctx, "[t1] due 2026-12-12\n") {
+				t.Errorf("preview line lacks ' due 2026-12-12' after the tags:\n%s", ctx)
+			}
+			if strings.Contains(ctx, "undated due") {
+				t.Errorf("an undated item got a due suffix:\n%s", ctx)
+			}
+		})
+	}
+}
+
+func TestHookRun_FutureItemsSinkBelowUndatedOnes(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	git(t, dir, "checkout", "--quiet", "-b", "ABC-123-slug")
+	store.Add(park.Item{Name: "future-on-branch", Remote: testRemote, Branch: "ABC-123-slug", Due: "2026-12-01"})
+	store.Add(park.Item{Name: "plain", Remote: testRemote})
+
+	want := []string{"plain", "future-on-branch"}
+	if got := contextNames(hookContext(t, store, dir, true), want...); !reflect.DeepEqual(got, want) {
+		t.Errorf("order = %q, want %q", got, want)
+	}
+}
+
+// The Due block lists items from every remote, so a session in a repo with
+// nothing parked still shows an item that is due.
+func TestHookRun_DueBlockListsDueItemsFromOtherRemotes(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	other := "https://github.com/other/repo"
+	overdue, _ := store.Add(park.Item{Name: "overdue-elsewhere", Remote: other, Due: "2026-11-01"})
+	today, _ := store.Add(park.Item{Name: "today-elsewhere", Remote: other, Due: hookTestToday})
+	store.Add(park.Item{Name: "future-elsewhere", Remote: other, Due: "2026-12-01"})
+	store.Add(park.Item{Name: "undated-elsewhere", Remote: other})
+
+	ctx := hookContext(t, store, dir, true)
+
+	if !strings.Contains(ctx, "\nDue:\n") {
+		t.Errorf("no Due block:\n%s", ctx)
+	}
+	for _, name := range []string{"overdue-elsewhere", "today-elsewhere"} {
+		if !strings.Contains(ctx, name) {
+			t.Errorf("Due block lacks %q:\n%s", name, ctx)
+		}
+	}
+	for _, name := range []string{"future-elsewhere", "undated-elsewhere"} {
+		if strings.Contains(ctx, name) {
+			t.Errorf("%q must not appear:\n%s", name, ctx)
+		}
+	}
+	if want := usageFor(t, store, "surfaced", "session-hook", overdue, today); !reflect.DeepEqual(usageRows(t, store), want) {
+		t.Errorf("usage rows = %q, want %q", usageRows(t, store), want)
+	}
+}
+
+func TestHookRun_DueItemOnThisRemoteShowsOnceBeforeTheRankedList(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "overdue-here", Remote: testRemote, Due: "2026-11-01"})
+	store.Add(park.Item{Name: "plain", Remote: testRemote})
+
+	ctx := hookContext(t, store, dir, true)
+
+	if !strings.Contains(ctx, "\nDue:\n") {
+		t.Errorf("no Due block:\n%s", ctx)
+	}
+	if n := strings.Count(ctx, "overdue-here"); n != 1 {
+		t.Errorf("overdue-here appears %d times, want 1:\n%s", n, ctx)
+	}
+	want := []string{"overdue-here", "plain"}
+	if got := contextNames(ctx, want...); !reflect.DeepEqual(got, want) {
+		t.Errorf("order = %q, want %q", got, want)
+	}
+	if strings.Index(ctx, "Due:") > strings.Index(ctx, "overdue-here") {
+		t.Errorf("Due header must come before its items:\n%s", ctx)
+	}
+}
+
+func TestHookRun_FutureItemOnOtherRemoteStaysOut(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "future-elsewhere", Remote: "https://github.com/other/repo", Due: "2026-12-01"})
+
+	var out bytes.Buffer
+	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true, hookTestToday); err != nil {
+		t.Fatalf("hookRun: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("expected no output, got %q", out.String())
+	}
+}
+
+func TestHookRun_DueBlockShowsOutsideGitRepo(t *testing.T) {
+	store := newTestStore(t)
+	store.Add(park.Item{Name: "overdue-elsewhere", Remote: "https://github.com/other/repo", Due: "2026-11-01"})
+
+	if ctx := hookContext(t, store, t.TempDir(), true); !strings.Contains(ctx, "overdue-elsewhere") {
+		t.Errorf("Due block missing in a directory without a remote:\n%s", ctx)
+	}
+}
+
+// Due lines count toward the 2 KB the agent sees, like every other line.
+func TestHookRun_DueItemsCountTowardTheLimit(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	for i := range 40 {
+		store.Add(park.Item{Name: fmt.Sprintf("Due %02d %s", i, strings.Repeat("x", 50)), Remote: "https://github.com/other/repo", Due: "2026-11-01"})
+	}
+
+	ctx := hookContext(t, store, dir, true)
+
+	if len(ctx) <= 2048 {
+		t.Fatalf("test setup: context is %d bytes, want more than 2048", len(ctx))
+	}
+	rows := usageRows(t, store)
+	if len(rows) == 0 || len(rows) == 40 {
+		t.Errorf("recorded %d of 40 due items, want only those within 2048 bytes", len(rows))
+	}
+	// Every recorded item's line must end inside the limit.
+	_, lines, _ := strings.Cut(ctx, "\n\n")
+	offset, within := len(ctx)-len(lines), 0
+	for _, line := range strings.Split(strings.TrimSuffix(lines, "\n"), "\n") {
+		offset += len(line)
+		if offset <= 2048 && line != "Due:" {
+			within++
+		}
+		offset++ // the newline
+	}
+	if within != len(rows) {
+		t.Errorf("recorded %d items, but %d due lines end within 2048 bytes", len(rows), within)
 	}
 }

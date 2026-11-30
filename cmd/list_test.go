@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/svandragt/park/internal/park"
@@ -23,5 +24,17 @@ func TestRunList_RecordsSurfacedItemsOnlyWithTag(t *testing.T) {
 
 	if got, want := usageRows(t, s), usageFor(t, s, "surfaced", "list-tag", tagged); !reflect.DeepEqual(got, want) {
 		t.Errorf("usage rows = %q, want %q", got, want)
+	}
+}
+
+func TestRunList_PrintsDueWhenSet(t *testing.T) {
+	s := newTestStore(t)
+	s.Add(park.Item{Name: "dated", Due: "2026-12-12"})
+	s.Add(park.Item{Name: "plain"})
+
+	out := captureStdout(t, func() error { return RunList(s, nil) })
+
+	if strings.Count(out, "due ") != 1 || !strings.Contains(out, "due 2026-12-12") {
+		t.Errorf("want exactly one due line, 'due 2026-12-12':\n%s", out)
 	}
 }
