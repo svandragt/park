@@ -46,6 +46,7 @@ A finding raised mid-task costs attention whether or not it's acted on; a list a
 | `--type` | Always set it. `bug`: something is broken. `chore`: maintenance with no behaviour change (dependency bump, cleanup, CI, config). `feature`: new behaviour. `docs`: documentation or wiki. `reference`: knowledge to keep, with no action. `task`: a one-off action that fits none of these, such as a check after a deploy or a wait on a review. `project` marks a milestone. Without the flag the CLI stores `task`, which hides what the item is. |
 | `--parent` | Optional: id of a parent item, such as a milestone (`240`, `#240` or `-` for the most recent) |
 | `--remote` | Optional: file under this git remote URL instead of the current repo's (no branch is stored) |
+| `--due` | Optional: `YYYY-MM-DD`, the date the item moves to the top of the session hook; before it, the item ranks last. The session hook lists an item due today or earlier first, in a `Due:` block (the 5 most overdue; the rest join the ranked list) of items for this repo and items filed with no remote, and ranks a future one last. To be reminded in every session, file the item with no remote (`park edit <id> --remote ""`; `add --remote ""` still files under the current repo). Use it when the user names a date ("remind me on 12 December"), and put the date only here, never in the name |
 
 Git remote, branch, device, and timestamp are auto-detected by the CLI.
 
@@ -76,6 +77,10 @@ park show --current
 # Set or clear the parent of an item
 park edit <id> --parent <parent-id>
 park edit <id> --parent ""
+
+# Set or clear the due date
+park edit <id> --due 2026-12-12
+park edit <id> --due ""
 
 # Move an item to another git remote (clears the branch; "" clears both)
 park edit <id> --remote <url>

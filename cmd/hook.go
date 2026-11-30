@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/svandragt/park/internal/db"
 	"github.com/svandragt/park/internal/park"
@@ -22,14 +23,17 @@ const hookCommand = "park hook run"
 // hookPreamble frames the item list for the agent. The "do not act on it
 // unprompted" clause is load-bearing: without it a parked item reads as a
 // to-do list and the agent starts working on it.
-const hookPreamble = "Parked work for this project (park CLI). Surface anything relevant to the task at hand; do not act on it unprompted. This list shows names and tags only, so before you start a task, run park search <keywords> and, for a ticket, park list --tag <KEY>. Use park show <id> for detail."
+const hookPreamble = "Parked items for this session (park CLI). Surface anything relevant to the task at hand; do not act on it unprompted. This list shows names, tags and optional due dates, so before you start a task, run park search <keywords> and, for a ticket, park list --tag <KEY>. Use park show <id> for detail."
 
 // hookPreambleCompact says the same in fewer bytes, for the compact index.
-const hookPreambleCompact = "Parked items here (id name [tags]). Surface anything relevant; do not act on it unprompted. Before a task: park search <words>; for a ticket, park list --tag <KEY>; park show <id> for detail."
+const hookPreambleCompact = "Parked items for this session (id name [tags] [due date]). Surface anything relevant; do not act on it unprompted. Before a task: park search <words>; for a ticket, park list --tag <KEY>; park show <id> for detail."
 
 // hookContextLimit is how many bytes of additionalContext Claude Code shows
 // the agent; park stats counts only the items inside it as surfaced.
 const hookContextLimit = 2048
+
+// hookDueMax caps the Due block; the rest join the ranked list.
+const hookDueMax = 5
 
 // hookFileCommand and hookFileMatcher are the PostToolUse hook that surfaces
 // items about a file when the agent touches it. Claude Code only: Codex has no
@@ -229,7 +233,7 @@ func hookRunCLI(dbPath string, args []string) error {
 		return nil
 	}
 	defer conn.Close()
-	return hookRun(park.New(conn), os.Stdin, os.Stdout, compact)
+	return hookRun(park.New(conn), os.Stdin, os.Stdout, compact, time.Now().Format("2006-01-02"))
 }
 
 // hookRunCompact parses the flags of park hook run.
@@ -259,7 +263,7 @@ func compactTags(name, tags string) string {
 	return strings.Join(keep, ",")
 }
 
-func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error {
+func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today string) error {
 	var payload struct {
 		Cwd string `json:"cwd"`
 	}
@@ -270,25 +274,72 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error
 		return nil
 	}
 
-	remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin"))
-	if remote == "" {
+	// Due items are those on the session's remote or with no remote, so an item
+	// filed with no remote reaches every session on its date, and an item on
+	// another remote never does.
+	var items []park.Item
+	var sessionRemote string
+	if remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin")); remote != "" {
+		sessionRemote = remote
+		// A failed list still leaves the Due block worth printing.
+		items, _ = store.List(park.ListFilter{Status: "active", Remote: remote})
+	}
+	// A failed Due is treated as no due items, like a failed List.
+	due, _ := store.Due(today, sessionRemote)
+	if len(items)+len(due) == 0 {
 		return nil
 	}
-
-	items, err := store.List(park.ListFilter{Status: "active", Remote: remote})
-	if err != nil || len(items) == 0 {
-		return nil
+	// Due items past the first hookDueMax join the ranked list, including no-remote ones.
+	var overflow []park.Item
+	if len(due) > hookDueMax {
+		overflow = due[hookDueMax:]
+		due = due[:hookDueMax]
 	}
+	inDue := map[string]bool{}
+	for _, it := range due {
+		inDue[it.UID] = true
+	}
+	var ranked []park.Item
+	for _, it := range items {
+		if !inDue[it.UID] {
+			ranked = append(ranked, it)
+		}
+	}
+	seenUID := map[string]bool{}
+	for _, it := range ranked {
+		seenUID[it.UID] = true
+	}
+	for _, it := range overflow {
+		if !seenUID[it.UID] {
+			ranked = append(ranked, it)
+		}
+	}
+	items = ranked
 	branch := gitOutput("-C", payload.Cwd, "branch", "--show-current")
 	key := ticketKey(branch)
-	// Stable, so each rank keeps List's newest-first order.
+	// Match List's newest-first order within each rank, including unfiled overflow.
 	sort.SliceStable(items, func(i, j int) bool {
-		return hookRank(items[i], branch, key) < hookRank(items[j], branch, key)
+		a, b := items[i], items[j]
+		ri, rj := hookRank(a, branch, key, today), hookRank(b, branch, key, today)
+		if ri != rj {
+			return ri < rj
+		}
+		if !a.UpdatedAt.Equal(b.UpdatedAt) {
+			return a.UpdatedAt.After(b.UpdatedAt)
+		}
+		return a.ID > b.ID
 	})
 
 	// systemMessage is the only field the user sees; additionalContext reaches
 	// the agent silently.
-	recap := fmt.Sprintf("park: %d parked item(s) here", len(items))
+	var counts []string
+	if len(due) > 0 {
+		counts = append(counts, fmt.Sprintf("%d due", len(due)+len(overflow)))
+	}
+	if other := len(items) - len(overflow); other > 0 {
+		counts = append(counts, fmt.Sprintf("%d parked item(s)", other))
+	}
+	recap := "park: " + strings.Join(counts, ", ")
 	// Claude Code shows the agent only the first 2 KB of hook output, so
 	// one line per item keeps more items inside it.
 	preamble, line, sep := hookPreamble, "#%d  %s", "  "
@@ -297,7 +348,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error
 	}
 	var index strings.Builder
 	var seen []string
-	for _, it := range items {
+	write := func(it park.Item) {
 		recap += fmt.Sprintf("\n  #%d  %s", it.ID, it.Name)
 		fmt.Fprintf(&index, line, it.ID, it.Name)
 		tags := it.Tags
@@ -307,10 +358,25 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool) error
 		if tags != "" {
 			fmt.Fprintf(&index, "%s[%s]", sep, tags)
 		}
+		if it.Due != "" {
+			fmt.Fprintf(&index, "%sdue %s", sep, it.Due)
+		}
 		if len(preamble)+len("\n\n")+index.Len() <= hookContextLimit {
 			seen = append(seen, it.UID)
 		}
 		index.WriteString("\n")
+	}
+	if len(due) > 0 {
+		index.WriteString("Due:\n")
+		for _, it := range due {
+			write(it)
+		}
+		if len(items) > 0 {
+			index.WriteString("\n")
+		}
+	}
+	for _, it := range items {
+		write(it)
 	}
 
 	if err := json.NewEncoder(out).Encode(map[string]any{
@@ -464,9 +530,14 @@ func ticketKey(branch string) string {
 }
 
 // hookRank puts items on the session's branch first, then items tagged with
-// its ticket key, then the rest. The 2 KB limit cuts the list, so order decides
-// what the agent sees.
-func hookRank(it park.Item, branch, key string) int {
+// its ticket key, then the rest, and items due after today last. Items printed
+// in the Due block never reach it. The 2 KB limit cuts
+// the list, so order decides what the agent sees. today is a YYYY-MM-DD
+// string, so dates compare as text.
+func hookRank(it park.Item, branch, key, today string) int {
+	if it.Due > today {
+		return 3
+	}
 	if branch != "" && it.Branch == branch {
 		return 0
 	}

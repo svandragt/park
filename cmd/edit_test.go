@@ -158,3 +158,48 @@ func TestRunReopen_NoUsageRow(t *testing.T) {
 		t.Errorf("usage rows = %q, want none", got)
 	}
 }
+
+func TestRunEdit_DueSetsAndClears(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "foo"})
+
+	if err := RunEdit(s, []string{"-", "--due", "2026-12-12"}); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if got, _ := s.Get(id); got.Due != "2026-12-12" {
+		t.Errorf("due = %q, want 2026-12-12", got.Due)
+	}
+
+	// An edit without --due leaves the date alone.
+	if err := RunEdit(s, []string{"-", "--desc", "d"}); err != nil {
+		t.Fatalf("edit: %v", err)
+	}
+	if got, _ := s.Get(id); got.Due != "2026-12-12" {
+		t.Errorf("due after unrelated edit = %q, want 2026-12-12", got.Due)
+	}
+
+	if err := RunEdit(s, []string{"-", "--due", ""}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got, _ := s.Get(id); got.Due != "" {
+		t.Errorf("due after clear = %q, want empty", got.Due)
+	}
+}
+
+func TestRunEdit_RejectsInvalidDueAndChangesNothing(t *testing.T) {
+	for _, bad := range []string{"2026-13-01", "tomorrow"} {
+		t.Run(bad, func(t *testing.T) {
+			s := newTestStore(t)
+			id, _ := s.Add(park.Item{Name: "foo", Due: "2026-12-12"})
+
+			err := RunEdit(s, []string{"-", "--name", "renamed", "--due", bad})
+			if err == nil {
+				t.Fatalf("--due %q: expected an error", bad)
+			}
+			got, _ := s.Get(id)
+			if got.Due != "2026-12-12" || got.Name != "foo" {
+				t.Errorf("--due %q changed the item: name %q, due %q", bad, got.Name, got.Due)
+			}
+		})
+	}
+}

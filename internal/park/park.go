@@ -26,6 +26,7 @@ type Item struct {
 	Device      string
 	UID         string
 	Parent      string // parent item's UID, empty for none
+	Due         string // YYYY-MM-DD, empty for none
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
@@ -62,11 +63,11 @@ func (s *Store) emit(ev synclog.Event) {
 func (s *Store) Add(item Item) (int64, error) {
 	uid := synclog.NewULID()
 	res, err := s.db.Exec(`
-INSERT INTO parks (name, description, type, body, why, how_to_apply, remote, branch, tags, device, uid, parent)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO parks (name, description, type, body, why, how_to_apply, remote, branch, tags, device, uid, parent, due)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		item.Name, item.Description, item.Type, item.Body,
 		item.Why, item.HowToApply, item.Remote, item.Branch,
-		item.Tags, item.Device, uid, item.Parent,
+		item.Tags, item.Device, uid, item.Parent, item.Due,
 	)
 	if err != nil {
 		return 0, err
@@ -83,7 +84,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			"name": item.Name, "description": item.Description, "type": item.Type,
 			"body": item.Body, "why": item.Why, "how_to_apply": item.HowToApply,
 			"remote": item.Remote, "branch": item.Branch, "tags": item.Tags,
-			"status": "active", "device": item.Device, "parent": item.Parent,
+			"status": "active", "device": item.Device, "parent": item.Parent, "due": item.Due,
 		},
 	})
 	return id, nil
@@ -99,7 +100,7 @@ type ListFilter struct {
 }
 
 func (s *Store) List(f ListFilter) ([]Item, error) {
-	query := `SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, created_at, updated_at FROM parks WHERE 1=1`
+	query := `SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, created_at, updated_at FROM parks WHERE 1=1`
 	args := []any{}
 
 	if f.Status != "" {
@@ -143,7 +144,7 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // why or how_to_apply contain text. LIKE ignores ASCII case.
 func (s *Store) Mentions(remote, text string) ([]Item, error) {
 	pat := "%" + likeEscaper.Replace(text) + "%"
-	rows, err := s.db.Query(`SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, created_at, updated_at FROM parks
+	rows, err := s.db.Query(`SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, created_at, updated_at FROM parks
 WHERE status = 'active' AND remote = ?
   AND (name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\' OR body LIKE ? ESCAPE '\' OR why LIKE ? ESCAPE '\' OR how_to_apply LIKE ? ESCAPE '\')
 ORDER BY updated_at DESC, id DESC`, remote, pat, pat, pat, pat, pat)
@@ -154,10 +155,25 @@ ORDER BY updated_at DESC, id DESC`, remote, pat, pat, pat, pat, pat)
 	return scanRows(rows)
 }
 
+// Due returns the active items whose due date is today (a YYYY-MM-DD string)
+// or earlier and whose remote is the given one or empty, most overdue first
+// (then newest updated). An
+// empty remote argument returns only the items with no remote.
+func (s *Store) Due(today, remote string) ([]Item, error) {
+	rows, err := s.db.Query(`SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, created_at, updated_at FROM parks
+WHERE status = 'active' AND due != '' AND due <= ? AND (remote = '' OR remote = ?)
+ORDER BY due ASC, updated_at DESC, id DESC`, today, remote)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRows(rows)
+}
+
 func (s *Store) Search(keyword string, f ListFilter) ([]Item, error) {
 	query := `
 SELECT p.id, p.name, p.description, p.type, p.body, p.why, p.how_to_apply,
-       p.remote, p.branch, p.tags, p.status, p.device, p.uid, p.parent, p.created_at, p.updated_at
+       p.remote, p.branch, p.tags, p.status, p.device, p.uid, p.parent, p.due, p.created_at, p.updated_at
 FROM parks_fts f
 JOIN parks p ON p.id = f.rowid
 WHERE parks_fts MATCH ?`
@@ -201,7 +217,7 @@ func scanRows(rows *sql.Rows) ([]Item, error) {
 		var it Item
 		if err := rows.Scan(&it.ID, &it.Name, &it.Description, &it.Type, &it.Body,
 			&it.Why, &it.HowToApply, &it.Remote, &it.Branch, &it.Tags,
-			&it.Status, &it.Device, &it.UID, &it.Parent, &it.CreatedAt, &it.UpdatedAt); err != nil {
+			&it.Status, &it.Device, &it.UID, &it.Parent, &it.Due, &it.CreatedAt, &it.UpdatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, it)
@@ -227,11 +243,11 @@ func (s *Store) Children(uid string) ([]Item, error) {
 }
 
 func (s *Store) getWhere(where string, arg any) (*Item, error) {
-	row := s.db.QueryRow(`SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, created_at, updated_at FROM parks WHERE `+where, arg)
+	row := s.db.QueryRow(`SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, created_at, updated_at FROM parks WHERE `+where, arg)
 	var it Item
 	if err := row.Scan(&it.ID, &it.Name, &it.Description, &it.Type, &it.Body,
 		&it.Why, &it.HowToApply, &it.Remote, &it.Branch, &it.Tags,
-		&it.Status, &it.Device, &it.UID, &it.Parent, &it.CreatedAt, &it.UpdatedAt); err != nil {
+		&it.Status, &it.Device, &it.UID, &it.Parent, &it.Due, &it.CreatedAt, &it.UpdatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -251,6 +267,7 @@ type UpdateFields struct {
 	Parent      *string
 	Remote      *string
 	Branch      *string
+	Due         *string
 }
 
 func (s *Store) Update(id int64, f UpdateFields) error {
@@ -306,6 +323,11 @@ func (s *Store) Update(id int64, f UpdateFields) error {
 		sets = append(sets, "branch = ?")
 		args = append(args, *f.Branch)
 		fields["branch"] = *f.Branch
+	}
+	if f.Due != nil {
+		sets = append(sets, "due = ?")
+		args = append(args, *f.Due)
+		fields["due"] = *f.Due
 	}
 	if len(sets) == 0 {
 		return nil

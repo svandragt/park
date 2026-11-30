@@ -144,6 +144,14 @@ END;
 		}
 	}
 
+	var hasDue int
+	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='due'`).Scan(&hasDue)
+	if hasDue == 0 {
+		if _, err := db.Exec(`ALTER TABLE parks ADD COLUMN due TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+
 	// usage replaced the per-item last_viewed_at column.
 	var hasViewed int
 	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='last_viewed_at'`).Scan(&hasViewed)

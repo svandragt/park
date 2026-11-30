@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/svandragt/park/internal/park"
 )
@@ -20,12 +21,16 @@ func RunAdd(store *park.Store, args []string) error {
 	typ := fs.String("type", "task", "item type")
 	parentRef := fs.String("parent", "", "parent item id (#240, 240 or - for most recent)")
 	remoteFlag := fs.String("remote", "", "file under this git remote instead of the current repo's")
+	due := fs.String("due", "", "date the item moves to the top of the session hook (YYYY-MM-DD)")
 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *name == "" {
 		return fmt.Errorf("--name is required")
+	}
+	if err := validateDue(*due); err != nil {
+		return err
 	}
 
 	parent, err := resolveParent(store, *parentRef)
@@ -58,10 +63,22 @@ func RunAdd(store *park.Store, args []string) error {
 		Branch:      branch,
 		Device:      device,
 		Parent:      parent,
+		Due:         *due,
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("parked #%d: %s\n", id, *name)
+	return nil
+}
+
+// validateDue accepts an empty date (none, or clear on edit) or YYYY-MM-DD.
+func validateDue(v string) error {
+	if v == "" {
+		return nil
+	}
+	if _, err := time.Parse("2006-01-02", v); err != nil {
+		return fmt.Errorf("invalid --due %q (want YYYY-MM-DD)", v)
+	}
 	return nil
 }

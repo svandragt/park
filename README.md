@@ -40,6 +40,8 @@ park add --name "child" --parent 240   # group under a milestone (240, #240 or -
 park edit <id> --parent 240        # set the parent; --parent "" clears it
 park add --name "x" --remote git@github.com:me/other.git   # file under another repo's remote
 park edit <id> --remote <url>      # move to another remote (clears the branch); --remote "" clears both
+park add --name "x" --due 2026-12-12   # move it to the top of the session hook on that date (YYYY-MM-DD)
+park edit <id> --due 2026-12-12    # set the date; --due "" clears it
 park list                          # active items
 park list --current                # scope to current git remote + branch
 park list --status resolved        # resolved items
@@ -180,12 +182,12 @@ At the start of each session, `park hook run` reads the session's working direct
 resolves its git remote, and injects that repo's active items as session context, one
 line per item with its name and tags. Items parked on the current branch come first,
 then items tagged with the ticket key in the branch name (`ABC-123` for
-`ABC-123-slug` or `feature/ABC-123-slug`, `1234` for `1234-slug`), then the rest, newest first. Tags that the name already contains are left out,
+`ABC-123-slug` or `feature/ABC-123-slug`, `1234` for `1234-slug`), then the rest, newest first. An item with a due date after today goes last. Tags that the name already contains are left out,
 so more items fit in the part of the context the agent reads. To keep every tag, change the
-hook command to `park hook run --compact=false`. The agent runs `park search` or
+hook command to `park hook run --compact=false`. Items whose due date is today or earlier come first, in a `Due:` block that lists such items for this repo and items filed with no remote (the 5 most overdue; the rest join the ranked list), so a no-remote item reaches you in every session. A line ends with the due date when the item has one. The agent runs `park search` or
 `park list --tag` for the detail. You also
 see a short summary of the parked items, so you know the hook ran. It
-prints nothing when there is no remote, no database, or nothing parked — a session that
+prints nothing when there is no database, or when this repo has no active items and no unfiled items are due — a session that
 opens with a hook error is worse than one with no hook.
 
 For Claude Code, the installer also adds `park hook file`, a `PostToolUse` hook on `Read`,

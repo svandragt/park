@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/svandragt/park/internal/db"
 	"github.com/svandragt/park/internal/park"
+	"github.com/svandragt/park/internal/synclog"
 )
 
 func newSeedTestStore(t *testing.T) *park.Store {
@@ -76,5 +78,29 @@ func TestRunSyncSeed_WritesOneAddEventPerRow(t *testing.T) {
 	}
 	if n != 2 {
 		t.Errorf("expected 2 seeded events, got %d", n)
+	}
+}
+
+// The seeded add event must carry the due date, or the other devices never get it.
+func TestRunSyncSeed_CarriesDue(t *testing.T) {
+	s := newSeedTestStore(t)
+	s.Add(park.Item{Name: "dated", Due: "2026-12-12"})
+	dir := t.TempDir()
+
+	if err := RunSyncSeed(s, dir, []string{"--i-understand-this-runs-once"}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	device, _ := os.Hostname()
+	data, err := os.ReadFile(filepath.Join(dir, device+".jsonl"))
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	var ev synclog.Event
+	if err := json.Unmarshal(data, &ev); err != nil {
+		t.Fatalf("parse %q: %v", data, err)
+	}
+	if ev.Fields["due"] != "2026-12-12" {
+		t.Errorf("seeded fields = %+v, want due 2026-12-12", ev.Fields)
 	}
 }

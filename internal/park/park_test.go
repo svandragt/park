@@ -2,6 +2,7 @@ package park_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -612,5 +613,117 @@ func TestTagFilter_MatchesWildcardsLiterally(t *testing.T) {
 				t.Errorf("%s --tag %s = %v, want [%s]", name, tc.tag, names, want)
 			}
 		}
+	}
+}
+
+func TestAdd_StoresDueAndReadsItBackEverywhere(t *testing.T) {
+	s := newTestStore(t)
+	id, err := s.Add(park.Item{Name: "dated widget", Remote: "r", Due: "2026-12-12"})
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	plain, _ := s.Add(park.Item{Name: "plain widget", Remote: "r"})
+
+	got, _ := s.Get(id)
+	if got.Due != "2026-12-12" {
+		t.Errorf("Get: due = %q, want 2026-12-12", got.Due)
+	}
+	if byUID, _ := s.GetByUID(got.UID); byUID.Due != "2026-12-12" {
+		t.Errorf("GetByUID: due = %q", byUID.Due)
+	}
+	if p, _ := s.Get(plain); p.Due != "" {
+		t.Errorf("an item without a date has due = %q", p.Due)
+	}
+	listed, err := s.List(park.ListFilter{Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(listed, func(it park.Item) bool { return it.ID == id })
+	if i < 0 {
+		t.Fatalf("List omitted dated item %d", id)
+	}
+	if listed[i].Due != "2026-12-12" {
+		t.Errorf("List: due = %q", listed[i].Due)
+	}
+	found, _ := s.Search("dated", park.ListFilter{})
+	if len(found) != 1 || found[0].Due != "2026-12-12" {
+		t.Errorf("Search: %+v", found)
+	}
+	mentioned, _ := s.Mentions("r", "dated")
+	if len(mentioned) != 1 || mentioned[0].Due != "2026-12-12" {
+		t.Errorf("Mentions: %+v", mentioned)
+	}
+}
+
+func TestAdd_EventCarriesDue(t *testing.T) {
+	s := newTestStore(t)
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	s.Add(park.Item{Name: "dated", Due: "2026-12-12"})
+
+	if got := sink.events[0].Fields["due"]; got != "2026-12-12" {
+		t.Errorf("add event due = %v, want 2026-12-12; fields %+v", got, sink.events[0].Fields)
+	}
+}
+
+func TestUpdate_SetsAndClearsDueAndEmitsIt(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "x"})
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	set := "2026-12-12"
+	if err := s.Update(id, park.UpdateFields{Due: &set}); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if got, _ := s.Get(id); got.Due != set {
+		t.Errorf("due after set = %q, want %q", got.Due, set)
+	}
+	if got := sink.events[0].Fields["due"]; got != set {
+		t.Errorf("edit event due = %v, want %q", got, set)
+	}
+
+	empty := ""
+	if err := s.Update(id, park.UpdateFields{Due: &empty}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got, _ := s.Get(id); got.Due != "" {
+		t.Errorf("due after clear = %q, want empty", got.Due)
+	}
+	if got, ok := sink.events[1].Fields["due"]; !ok || got != "" {
+		t.Errorf("clearing must emit due as an empty string, got %v (present %v)", got, ok)
+	}
+}
+
+// Due returns active items whose date is today or earlier, on the given
+// remote or with no remote, and nothing else.
+func TestDue_ActiveItemsDueTodayOrEarlierOnRemoteOrNone(t *testing.T) {
+	s := newTestStore(t)
+	add := func(name, remote, due string) int64 {
+		id, err := s.Add(park.Item{Name: name, Remote: remote, Due: due})
+		if err != nil {
+			t.Fatalf("add %s: %v", name, err)
+		}
+		return id
+	}
+	add("overdue-here", "r1", "2026-11-01")
+	add("today-anywhere", "", "2026-11-30")
+	add("overdue-elsewhere", "r2", "2026-11-01")
+	add("future", "r1", "2026-12-01")
+	add("undated", "r1", "")
+	done := add("overdue-resolved", "r1", "2026-10-01")
+	s.SetStatus(done, "resolved")
+
+	got, err := s.Due("2026-11-30", "r1")
+	if err != nil {
+		t.Fatalf("due: %v", err)
+	}
+	var names []string
+	for _, it := range got {
+		names = append(names, it.Name)
+	}
+	if len(names) != 2 || names[0] != "overdue-here" || names[1] != "today-anywhere" {
+		t.Errorf("Due = %q, want [overdue-here today-anywhere] (most overdue first)", names)
 	}
 }

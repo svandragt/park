@@ -62,6 +62,9 @@ func RunShow(store *park.Store, args []string) error {
 			fmt.Printf("\nParent: #%d %s", parent.ID, parent.Name)
 		}
 	}
+	if it.Due != "" {
+		fmt.Printf("\nDue: %s", it.Due)
+	}
 	fmt.Printf("\nDevice: %s  Parked: %s\n", it.Device, it.CreatedAt.Format("2006-01-02 15:04"))
 
 	kids, err := store.Children(it.UID)
