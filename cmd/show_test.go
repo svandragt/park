@@ -85,11 +85,11 @@ func TestRunShow_PrintsDueWhenSet(t *testing.T) {
 	plain, _ := s.Add(park.Item{Name: "plain"})
 
 	out := captureStdout(t, func() error { return RunShow(s, []string{fmt.Sprint(dated)}) })
-	if !strings.Contains(out, "due 2026-12-12") {
+	if !strings.Contains(out, "Due: 2026-12-12") {
 		t.Errorf("output missing the due date:\n%s", out)
 	}
 	out = captureStdout(t, func() error { return RunShow(s, []string{fmt.Sprint(plain)}) })
-	if strings.Contains(out, "due") {
+	if strings.Contains(out, "Due:") {
 		t.Errorf("an item without a date printed a due line:\n%s", out)
 	}
 }

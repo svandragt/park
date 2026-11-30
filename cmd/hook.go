@@ -32,6 +32,9 @@ const hookPreambleCompact = "Parked items here (id name [tags]). Surface anythin
 // the agent; park stats counts only the items inside it as surfaced.
 const hookContextLimit = 2048
 
+// hookDueMax caps the Due block; the rest are named by a count line.
+const hookDueMax = 5
+
 // hookFileCommand and hookFileMatcher are the PostToolUse hook that surfaces
 // items about a file when the agent touches it. Claude Code only: Codex has no
 // matching event.
@@ -274,15 +277,20 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	// Due items come from every remote, so a session in a repo with nothing
 	// parked, or with no remote at all, still sees them on their date.
 	var items []park.Item
+	var sessionRemote string
 	if remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin")); remote != "" {
-		var err error
-		if items, err = store.List(park.ListFilter{Status: "active", Remote: remote}); err != nil {
-			return nil
-		}
+		sessionRemote = remote
+		// A failed list still leaves the Due block worth printing.
+		items, _ = store.List(park.ListFilter{Status: "active", Remote: remote})
 	}
 	due, err := store.Due(today)
 	if err != nil || len(items)+len(due) == 0 {
 		return nil
+	}
+	var overflow int
+	if len(due) > hookDueMax {
+		overflow = len(due) - hookDueMax
+		due = due[:hookDueMax]
 	}
 	inDue := map[string]bool{}
 	for _, it := range due {
@@ -306,7 +314,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	// the agent silently.
 	var counts []string
 	if len(due) > 0 {
-		counts = append(counts, fmt.Sprintf("%d due", len(due)))
+		counts = append(counts, fmt.Sprintf("%d due", len(due)+overflow))
 	}
 	if len(items) > 0 {
 		counts = append(counts, fmt.Sprintf("%d parked item(s) here", len(items)))
@@ -320,7 +328,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	}
 	var index strings.Builder
 	var seen []string
-	write := func(it park.Item) {
+	write := func(it park.Item, showRemote bool) {
 		recap += fmt.Sprintf("\n  #%d  %s", it.ID, it.Name)
 		fmt.Fprintf(&index, line, it.ID, it.Name)
 		tags := it.Tags
@@ -333,22 +341,28 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		if it.Due != "" {
 			fmt.Fprintf(&index, " due %s", it.Due)
 		}
+		if showRemote && it.Remote != sessionRemote {
+			fmt.Fprintf(&index, " (%s)", it.Remote)
+		}
 		if len(preamble)+len("\n\n")+index.Len() <= hookContextLimit {
 			seen = append(seen, it.UID)
 		}
 		index.WriteString("\n")
 	}
 	if len(due) > 0 {
-		index.WriteString("Due:\n")
+		index.WriteString("Due (all repos):\n")
 		for _, it := range due {
-			write(it)
+			write(it, true)
+		}
+		if overflow > 0 {
+			fmt.Fprintf(&index, "+%d more due: park list\n", overflow)
 		}
 		if len(items) > 0 {
 			index.WriteString("\n")
 		}
 	}
 	for _, it := range items {
-		write(it)
+		write(it, false)
 	}
 
 	if err := json.NewEncoder(out).Encode(map[string]any{
@@ -501,15 +515,13 @@ func ticketKey(branch string) string {
 	return ""
 }
 
-// hookRank puts items due today or earlier first, then items on the session's
-// branch, then items tagged with its ticket key, then the rest, and items due
-// after today last. The 2 KB limit cuts the list, so order decides what the
-// agent sees. today is a YYYY-MM-DD string, so dates compare as text.
+// hookRank puts items on the session's branch first, then items tagged with
+// its ticket key, then the rest, and items due after today last. Items printed
+// in the Due block never reach it. The 2 KB limit cuts
+// the list, so order decides what the agent sees. today is a YYYY-MM-DD
+// string, so dates compare as text.
 func hookRank(it park.Item, branch, key, today string) int {
-	if it.Due != "" {
-		if it.Due <= today {
-			return -1
-		}
+	if it.Due > today {
 		return 3
 	}
 	if branch != "" && it.Branch == branch {

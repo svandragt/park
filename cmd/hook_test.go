@@ -753,15 +753,13 @@ func TestTicketKey(t *testing.T) {
 	}
 }
 
-func TestHookRank_DueDatesOutrankEverythingAndFutureOnesSink(t *testing.T) {
+func TestHookRank_FutureDatesSink(t *testing.T) {
 	const today = "2026-11-30"
 	for _, tc := range []struct {
 		name string
 		it   park.Item
 		want int
 	}{
-		{"overdue beats the branch", park.Item{Branch: "b", Due: "2026-11-01"}, -1},
-		{"due today", park.Item{Due: "2026-11-30"}, -1},
 		{"future sinks below plain items", park.Item{Due: "2026-12-01"}, 3},
 		{"future sinks below the branch", park.Item{Branch: "b", Due: "2026-12-01"}, 3},
 		{"future sinks below the ticket key", park.Item{Tags: "ABC-1", Due: "2026-12-01"}, 3},
@@ -821,7 +819,7 @@ func TestHookRun_DueBlockListsDueItemsFromOtherRemotes(t *testing.T) {
 
 	ctx := hookContext(t, store, dir, true)
 
-	if !strings.Contains(ctx, "\nDue:\n") {
+	if !strings.Contains(ctx, "\nDue (all repos):\n") {
 		t.Errorf("no Due block:\n%s", ctx)
 	}
 	for _, name := range []string{"overdue-elsewhere", "today-elsewhere"} {
@@ -847,7 +845,7 @@ func TestHookRun_DueItemOnThisRemoteShowsOnceBeforeTheRankedList(t *testing.T) {
 
 	ctx := hookContext(t, store, dir, true)
 
-	if !strings.Contains(ctx, "\nDue:\n") {
+	if !strings.Contains(ctx, "\nDue (all repos):\n") {
 		t.Errorf("no Due block:\n%s", ctx)
 	}
 	if n := strings.Count(ctx, "overdue-here"); n != 1 {
@@ -857,7 +855,7 @@ func TestHookRun_DueItemOnThisRemoteShowsOnceBeforeTheRankedList(t *testing.T) {
 	if got := contextNames(ctx, want...); !reflect.DeepEqual(got, want) {
 		t.Errorf("order = %q, want %q", got, want)
 	}
-	if strings.Index(ctx, "Due:") > strings.Index(ctx, "overdue-here") {
+	if strings.Index(ctx, "Due (all repos):") > strings.Index(ctx, "overdue-here") {
 		t.Errorf("Due header must come before its items:\n%s", ctx)
 	}
 }
@@ -889,8 +887,8 @@ func TestHookRun_DueBlockShowsOutsideGitRepo(t *testing.T) {
 func TestHookRun_DueItemsCountTowardTheLimit(t *testing.T) {
 	store := newTestStore(t)
 	dir := newTestRepo(t, testRemote)
-	for i := range 40 {
-		store.Add(park.Item{Name: fmt.Sprintf("Due %02d %s", i, strings.Repeat("x", 50)), Remote: "https://github.com/other/repo", Due: "2026-11-01"})
+	for i := range 8 {
+		store.Add(park.Item{Name: fmt.Sprintf("Due %02d %s", i, strings.Repeat("x", 420)), Remote: "https://github.com/other/repo", Due: "2026-11-01"})
 	}
 
 	ctx := hookContext(t, store, dir, true)
@@ -899,20 +897,62 @@ func TestHookRun_DueItemsCountTowardTheLimit(t *testing.T) {
 		t.Fatalf("test setup: context is %d bytes, want more than 2048", len(ctx))
 	}
 	rows := usageRows(t, store)
-	if len(rows) == 0 || len(rows) == 40 {
-		t.Errorf("recorded %d of 40 due items, want only those within 2048 bytes", len(rows))
+	if len(rows) == 0 || len(rows) == 5 {
+		t.Errorf("recorded %d of 5 printed due items, want only those within 2048 bytes", len(rows))
 	}
 	// Every recorded item's line must end inside the limit.
 	_, lines, _ := strings.Cut(ctx, "\n\n")
 	offset, within := len(ctx)-len(lines), 0
 	for _, line := range strings.Split(strings.TrimSuffix(lines, "\n"), "\n") {
 		offset += len(line)
-		if offset <= 2048 && line != "Due:" {
+		if offset <= 2048 && line != "Due (all repos):" {
 			within++
 		}
 		offset++ // the newline
 	}
 	if within != len(rows) {
 		t.Errorf("recorded %d items, but %d due lines end within 2048 bytes", len(rows), within)
+	}
+}
+
+func TestHookRun_DueLineNamesOtherRemotesOnly(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "here", Remote: testRemote, Due: "2026-11-01"})
+	store.Add(park.Item{Name: "there", Remote: "https://github.com/other/repo", Due: "2026-11-02"})
+
+	ctx := hookContext(t, store, dir, true)
+
+	if !strings.Contains(ctx, "there due 2026-11-02 (https://github.com/other/repo)\n") {
+		t.Errorf("other-remote due line lacks its remote:\n%s", ctx)
+	}
+	if !strings.Contains(ctx, "here due 2026-11-01\n") {
+		t.Errorf("own-remote due line should have no suffix:\n%s", ctx)
+	}
+	if ctx := hookContext(t, store, t.TempDir(), true); !strings.Contains(ctx, "here due 2026-11-01 ("+testRemote+")\n") {
+		t.Errorf("with no session remote every due line names its remote:\n%s", ctx)
+	}
+}
+
+func TestHookRun_DueBlockCapsAtFive(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	for i := range 7 {
+		store.Add(park.Item{Name: fmt.Sprintf("own%d", i), Remote: testRemote, Due: "2026-11-01"})
+	}
+
+	ctx := hookContext(t, store, dir, true)
+
+	if !strings.Contains(ctx, "+2 more due: park list\n") {
+		t.Errorf("no overflow line:\n%s", ctx)
+	}
+	if n := len(usageRows(t, store)); n != 5+2 {
+		// the 2 overflow items appear in the ranked list and are surfaced there
+		t.Errorf("usage rows = %d, want 7", n)
+	}
+	for i := range 7 {
+		if n := strings.Count(ctx, fmt.Sprintf("own%d ", i)); n != 1 {
+			t.Errorf("own%d printed %d times, want 1:\n%s", i, n, ctx)
+		}
 	}
 }
