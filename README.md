@@ -184,7 +184,7 @@ line per item with its name and tags. Items parked on the current branch come fi
 then items tagged with the ticket key in the branch name (`ABC-123` for
 `ABC-123-slug` or `feature/ABC-123-slug`, `1234` for `1234-slug`), then the rest, newest first. An item with a due date after today goes last. Tags that the name already contains are left out,
 so more items fit in the part of the context the agent reads. To keep every tag, change the
-hook command to `park hook run --compact=false`. Items whose due date is today or earlier come first, in a `Due (all repos):` block that also lists such items parked in other repos (up to 5 lines, then `+N more due: park list`; an item from another repo ends with its remote), so a date still reaches you in a session elsewhere. A line ends with the due date when the item has one. The agent runs `park search` or
+hook command to `park hook run --compact=false`. Items whose due date is today or earlier come first, in a `Due:` block that lists such items for this repo and items filed with no remote (up to 5 lines, then `+N more due: park list`), so a no-remote item reaches you in every session. A line ends with the due date when the item has one. The agent runs `park search` or
 `park list --tag` for the detail. You also
 see a short summary of the parked items, so you know the hook ran. It
 prints nothing when there is no database, or when there is no remote or nothing parked and nothing is due — a session that

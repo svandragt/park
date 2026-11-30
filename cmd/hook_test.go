@@ -806,33 +806,34 @@ func TestHookRun_FutureItemsSinkBelowUndatedOnes(t *testing.T) {
 	}
 }
 
-// The Due block lists items from every remote, so a session in a repo with
-// nothing parked still shows an item that is due.
-func TestHookRun_DueBlockListsDueItemsFromOtherRemotes(t *testing.T) {
+// The Due block holds items for the session's remote and items with no
+// remote, never items on another remote.
+func TestHookRun_DueBlockSkipsItemsOnOtherRemotes(t *testing.T) {
 	store := newTestStore(t)
 	dir := newTestRepo(t, testRemote)
-	other := "https://github.com/other/repo"
-	overdue, _ := store.Add(park.Item{Name: "overdue-elsewhere", Remote: other, Due: "2026-11-01"})
-	today, _ := store.Add(park.Item{Name: "today-elsewhere", Remote: other, Due: hookTestToday})
-	store.Add(park.Item{Name: "future-elsewhere", Remote: other, Due: "2026-12-01"})
-	store.Add(park.Item{Name: "undated-elsewhere", Remote: other})
+	store.Add(park.Item{Name: "overdue-elsewhere", Remote: "https://github.com/other/repo", Due: "2026-11-01"})
+	store.Add(park.Item{Name: "plain", Remote: testRemote})
+
+	if ctx := hookContext(t, store, dir, true); strings.Contains(ctx, "overdue-elsewhere") || strings.Contains(ctx, "Due:") {
+		t.Errorf("other-remote due item must not appear:\n%s", ctx)
+	}
+}
+
+func TestHookRun_DueNoRemoteItemShowsInSessionWithRemote(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	id, _ := store.Add(park.Item{Name: "overdue-anywhere", Due: "2026-11-01"})
+	store.Add(park.Item{Name: "future-anywhere", Due: "2026-12-01"})
 
 	ctx := hookContext(t, store, dir, true)
 
-	if !strings.Contains(ctx, "\nDue (all repos):\n") {
-		t.Errorf("no Due block:\n%s", ctx)
+	if !strings.Contains(ctx, "\nDue:\n") || !strings.Contains(ctx, "overdue-anywhere") {
+		t.Errorf("no-remote due item missing:\n%s", ctx)
 	}
-	for _, name := range []string{"overdue-elsewhere", "today-elsewhere"} {
-		if !strings.Contains(ctx, name) {
-			t.Errorf("Due block lacks %q:\n%s", name, ctx)
-		}
+	if strings.Contains(ctx, "future-anywhere") {
+		t.Errorf("future item must not appear:\n%s", ctx)
 	}
-	for _, name := range []string{"future-elsewhere", "undated-elsewhere"} {
-		if strings.Contains(ctx, name) {
-			t.Errorf("%q must not appear:\n%s", name, ctx)
-		}
-	}
-	if want := usageFor(t, store, "surfaced", "session-hook", overdue, today); !reflect.DeepEqual(usageRows(t, store), want) {
+	if want := usageFor(t, store, "surfaced", "session-hook", id); !reflect.DeepEqual(usageRows(t, store), want) {
 		t.Errorf("usage rows = %q, want %q", usageRows(t, store), want)
 	}
 }
@@ -845,7 +846,7 @@ func TestHookRun_DueItemOnThisRemoteShowsOnceBeforeTheRankedList(t *testing.T) {
 
 	ctx := hookContext(t, store, dir, true)
 
-	if !strings.Contains(ctx, "\nDue (all repos):\n") {
+	if !strings.Contains(ctx, "\nDue:\n") {
 		t.Errorf("no Due block:\n%s", ctx)
 	}
 	if n := strings.Count(ctx, "overdue-here"); n != 1 {
@@ -855,7 +856,7 @@ func TestHookRun_DueItemOnThisRemoteShowsOnceBeforeTheRankedList(t *testing.T) {
 	if got := contextNames(ctx, want...); !reflect.DeepEqual(got, want) {
 		t.Errorf("order = %q, want %q", got, want)
 	}
-	if strings.Index(ctx, "Due (all repos):") > strings.Index(ctx, "overdue-here") {
+	if strings.Index(ctx, "Due:") > strings.Index(ctx, "overdue-here") {
 		t.Errorf("Due header must come before its items:\n%s", ctx)
 	}
 }
@@ -874,12 +875,25 @@ func TestHookRun_FutureItemOnOtherRemoteStaysOut(t *testing.T) {
 	}
 }
 
-func TestHookRun_DueBlockShowsOutsideGitRepo(t *testing.T) {
+func TestHookRun_DueNoRemoteItemShowsOutsideGitRepo(t *testing.T) {
+	store := newTestStore(t)
+	store.Add(park.Item{Name: "overdue-anywhere", Due: "2026-11-01"})
+
+	if ctx := hookContext(t, store, t.TempDir(), true); !strings.Contains(ctx, "overdue-anywhere") {
+		t.Errorf("no-remote due item missing outside a git repo:\n%s", ctx)
+	}
+}
+
+func TestHookRun_DueItemOnOtherRemoteStaysOutOutsideGitRepo(t *testing.T) {
 	store := newTestStore(t)
 	store.Add(park.Item{Name: "overdue-elsewhere", Remote: "https://github.com/other/repo", Due: "2026-11-01"})
 
-	if ctx := hookContext(t, store, t.TempDir(), true); !strings.Contains(ctx, "overdue-elsewhere") {
-		t.Errorf("Due block missing in a directory without a remote:\n%s", ctx)
+	var out bytes.Buffer
+	if err := hookRun(store, strings.NewReader(`{"cwd":"`+t.TempDir()+`"}`), &out, true, hookTestToday); err != nil {
+		t.Fatalf("hookRun: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Errorf("expected no output, got %q", out.String())
 	}
 }
 
@@ -888,7 +902,7 @@ func TestHookRun_DueItemsCountTowardTheLimit(t *testing.T) {
 	store := newTestStore(t)
 	dir := newTestRepo(t, testRemote)
 	for i := range 8 {
-		store.Add(park.Item{Name: fmt.Sprintf("Due %02d %s", i, strings.Repeat("x", 420)), Remote: "https://github.com/other/repo", Due: "2026-11-01"})
+		store.Add(park.Item{Name: fmt.Sprintf("Due %02d %s", i, strings.Repeat("x", 420)), Remote: testRemote, Due: "2026-11-01"})
 	}
 
 	ctx := hookContext(t, store, dir, true)
@@ -905,32 +919,13 @@ func TestHookRun_DueItemsCountTowardTheLimit(t *testing.T) {
 	offset, within := len(ctx)-len(lines), 0
 	for _, line := range strings.Split(strings.TrimSuffix(lines, "\n"), "\n") {
 		offset += len(line)
-		if offset <= 2048 && line != "Due (all repos):" {
+		if offset <= 2048 && line != "Due:" {
 			within++
 		}
 		offset++ // the newline
 	}
 	if within != len(rows) {
 		t.Errorf("recorded %d items, but %d due lines end within 2048 bytes", len(rows), within)
-	}
-}
-
-func TestHookRun_DueLineNamesOtherRemotesOnly(t *testing.T) {
-	store := newTestStore(t)
-	dir := newTestRepo(t, testRemote)
-	store.Add(park.Item{Name: "here", Remote: testRemote, Due: "2026-11-01"})
-	store.Add(park.Item{Name: "there", Remote: "https://github.com/other/repo", Due: "2026-11-02"})
-
-	ctx := hookContext(t, store, dir, true)
-
-	if !strings.Contains(ctx, "there due 2026-11-02 (https://github.com/other/repo)\n") {
-		t.Errorf("other-remote due line lacks its remote:\n%s", ctx)
-	}
-	if !strings.Contains(ctx, "here due 2026-11-01\n") {
-		t.Errorf("own-remote due line should have no suffix:\n%s", ctx)
-	}
-	if ctx := hookContext(t, store, t.TempDir(), true); !strings.Contains(ctx, "here due 2026-11-01 ("+testRemote+")\n") {
-		t.Errorf("with no session remote every due line names its remote:\n%s", ctx)
 	}
 }
 

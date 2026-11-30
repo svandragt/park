@@ -690,9 +690,9 @@ func TestUpdate_SetsAndClearsDueAndEmitsIt(t *testing.T) {
 	}
 }
 
-// Due returns active items whose date is today or earlier, on every remote,
-// and nothing else.
-func TestDue_ActiveItemsDueTodayOrEarlierOnAnyRemote(t *testing.T) {
+// Due returns active items whose date is today or earlier, on the given
+// remote or with no remote, and nothing else.
+func TestDue_ActiveItemsDueTodayOrEarlierOnRemoteOrNone(t *testing.T) {
 	s := newTestStore(t)
 	add := func(name, remote, due string) int64 {
 		id, err := s.Add(park.Item{Name: name, Remote: remote, Due: due})
@@ -702,13 +702,14 @@ func TestDue_ActiveItemsDueTodayOrEarlierOnAnyRemote(t *testing.T) {
 		return id
 	}
 	add("overdue-here", "r1", "2026-11-01")
-	add("today-elsewhere", "r2", "2026-11-30")
-	add("future", "r2", "2026-12-01")
+	add("today-anywhere", "", "2026-11-30")
+	add("overdue-elsewhere", "r2", "2026-11-01")
+	add("future", "r1", "2026-12-01")
 	add("undated", "r1", "")
 	done := add("overdue-resolved", "r1", "2026-10-01")
 	s.SetStatus(done, "resolved")
 
-	got, err := s.Due("2026-11-30")
+	got, err := s.Due("2026-11-30", "r1")
 	if err != nil {
 		t.Fatalf("due: %v", err)
 	}
@@ -716,7 +717,7 @@ func TestDue_ActiveItemsDueTodayOrEarlierOnAnyRemote(t *testing.T) {
 	for _, it := range got {
 		names = append(names, it.Name)
 	}
-	if len(names) != 2 || names[0] != "today-elsewhere" || names[1] != "overdue-here" {
-		t.Errorf("Due = %q, want [today-elsewhere overdue-here] (newest first)", names)
+	if len(names) != 2 || names[0] != "today-anywhere" || names[1] != "overdue-here" {
+		t.Errorf("Due = %q, want [today-anywhere overdue-here] (newest first)", names)
 	}
 }

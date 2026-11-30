@@ -274,8 +274,9 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		return nil
 	}
 
-	// Due items come from every remote, so a session in a repo with nothing
-	// parked, or with no remote at all, still sees them on their date.
+	// Due items are those on the session's remote or with no remote, so an item
+	// filed with no remote reaches every session on its date, and an item on
+	// another remote never does.
 	var items []park.Item
 	var sessionRemote string
 	if remote := normalizeRemote(gitOutput("-C", payload.Cwd, "remote", "get-url", "origin")); remote != "" {
@@ -283,7 +284,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		// A failed list still leaves the Due block worth printing.
 		items, _ = store.List(park.ListFilter{Status: "active", Remote: remote})
 	}
-	due, err := store.Due(today)
+	due, err := store.Due(today, sessionRemote)
 	if err != nil || len(items)+len(due) == 0 {
 		return nil
 	}
@@ -328,7 +329,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	}
 	var index strings.Builder
 	var seen []string
-	write := func(it park.Item, showRemote bool) {
+	write := func(it park.Item) {
 		recap += fmt.Sprintf("\n  #%d  %s", it.ID, it.Name)
 		fmt.Fprintf(&index, line, it.ID, it.Name)
 		tags := it.Tags
@@ -341,18 +342,15 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		if it.Due != "" {
 			fmt.Fprintf(&index, " due %s", it.Due)
 		}
-		if showRemote && it.Remote != sessionRemote {
-			fmt.Fprintf(&index, " (%s)", it.Remote)
-		}
 		if len(preamble)+len("\n\n")+index.Len() <= hookContextLimit {
 			seen = append(seen, it.UID)
 		}
 		index.WriteString("\n")
 	}
 	if len(due) > 0 {
-		index.WriteString("Due (all repos):\n")
+		index.WriteString("Due:\n")
 		for _, it := range due {
-			write(it, true)
+			write(it)
 		}
 		if overflow > 0 {
 			fmt.Fprintf(&index, "+%d more due: park list\n", overflow)
@@ -362,7 +360,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		}
 	}
 	for _, it := range items {
-		write(it, false)
+		write(it)
 	}
 
 	if err := json.NewEncoder(out).Encode(map[string]any{

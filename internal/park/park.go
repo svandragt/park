@@ -155,12 +155,13 @@ ORDER BY updated_at DESC, id DESC`, remote, pat, pat, pat, pat, pat)
 	return scanRows(rows)
 }
 
-// Due returns the active items on every remote whose due date is today (a
-// YYYY-MM-DD string) or earlier, newest first.
-func (s *Store) Due(today string) ([]Item, error) {
+// Due returns the active items whose due date is today (a YYYY-MM-DD string)
+// or earlier and whose remote is the given one or empty, newest first. An
+// empty remote argument returns only the items with no remote.
+func (s *Store) Due(today, remote string) ([]Item, error) {
 	rows, err := s.db.Query(`SELECT id, name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, created_at, updated_at FROM parks
-WHERE status = 'active' AND due != '' AND due <= ?
-ORDER BY updated_at DESC, id DESC`, today)
+WHERE status = 'active' AND due != '' AND due <= ? AND (remote = '' OR remote = ?)
+ORDER BY updated_at DESC, id DESC`, today, remote)
 	if err != nil {
 		return nil, err
 	}
