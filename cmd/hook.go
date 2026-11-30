@@ -289,7 +289,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	if len(items)+len(due) == 0 {
 		return nil
 	}
-	// Overflow due items join the ranked list, and so do no-remote ones.
+	// Due items past the first hookDueMax join the ranked list, including no-remote ones.
 	var overflow []park.Item
 	if len(due) > hookDueMax {
 		overflow = due[hookDueMax:]

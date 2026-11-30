@@ -21,7 +21,7 @@ func RunAdd(store *park.Store, args []string) error {
 	typ := fs.String("type", "task", "item type")
 	parentRef := fs.String("parent", "", "parent item id (#240, 240 or - for most recent)")
 	remoteFlag := fs.String("remote", "", "file under this git remote instead of the current repo's")
-	due := fs.String("due", "", "date the item surfaces from (YYYY-MM-DD)")
+	due := fs.String("due", "", "date the item moves to the top of the session hook (YYYY-MM-DD)")
 
 	if err := fs.Parse(args); err != nil {
 		return err

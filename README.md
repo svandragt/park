@@ -40,7 +40,7 @@ park add --name "child" --parent 240   # group under a milestone (240, #240 or -
 park edit <id> --parent 240        # set the parent; --parent "" clears it
 park add --name "x" --remote git@github.com:me/other.git   # file under another repo's remote
 park edit <id> --remote <url>      # move to another remote (clears the branch); --remote "" clears both
-park add --name "x" --due 2026-12-12   # surface it from that date (YYYY-MM-DD)
+park add --name "x" --due 2026-12-12   # move it to the top of the session hook on that date (YYYY-MM-DD)
 park edit <id> --due 2026-12-12    # set the date; --due "" clears it
 park list                          # active items
 park list --current                # scope to current git remote + branch
