@@ -783,7 +783,11 @@ func TestHookRun_PreviewLineShowsDueDate(t *testing.T) {
 
 			ctx := hookContext(t, store, dir, compact)
 
-			if !strings.Contains(ctx, "later") || !strings.Contains(ctx, "[t1] due 2026-12-12\n") {
+			sep := "  "
+			if compact {
+				sep = " "
+			}
+			if !strings.Contains(ctx, "later") || !strings.Contains(ctx, "[t1]"+sep+"due 2026-12-12\n") {
 				t.Errorf("preview line lacks ' due 2026-12-12' after the tags:\n%s", ctx)
 			}
 			if strings.Contains(ctx, "undated due") {
@@ -929,25 +933,49 @@ func TestHookRun_DueItemsCountTowardTheLimit(t *testing.T) {
 	}
 }
 
+func hookRecap(t *testing.T, store *park.Store, dir string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := hookRun(store, strings.NewReader(`{"cwd":"`+dir+`"}`), &out, true, hookTestToday); err != nil {
+		t.Fatalf("hookRun: %v", err)
+	}
+	var got struct {
+		SystemMessage string `json:"systemMessage"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("bad JSON: %v", err)
+	}
+	return got.SystemMessage
+}
+
 func TestHookRun_DueBlockCapsAtFive(t *testing.T) {
-	store := newTestStore(t)
-	dir := newTestRepo(t, testRemote)
-	for i := range 7 {
-		store.Add(park.Item{Name: fmt.Sprintf("own%d", i), Remote: testRemote, Due: "2026-11-01"})
-	}
+	for _, remote := range []string{testRemote, ""} {
+		store := newTestStore(t)
+		dir := t.TempDir()
+		if remote != "" {
+			dir = newTestRepo(t, remote)
+		}
+		for i := range 7 {
+			store.Add(park.Item{Name: fmt.Sprintf("own%d", i), Remote: remote, Due: "2026-11-01"})
+		}
 
-	ctx := hookContext(t, store, dir, true)
+		ctx := hookContext(t, store, dir, true)
 
-	if !strings.Contains(ctx, "+2 more due: park list\n") {
-		t.Errorf("no overflow line:\n%s", ctx)
-	}
-	if n := len(usageRows(t, store)); n != 5+2 {
-		// the 2 overflow items appear in the ranked list and are surfaced there
-		t.Errorf("usage rows = %d, want 7", n)
-	}
-	for i := range 7 {
-		if n := strings.Count(ctx, fmt.Sprintf("own%d ", i)); n != 1 {
-			t.Errorf("own%d printed %d times, want 1:\n%s", i, n, ctx)
+		if strings.Contains(ctx, "more due") {
+			t.Errorf("remote %q: overflow line must be gone:\n%s", remote, ctx)
+		}
+		for i := range 7 {
+			if n := strings.Count(ctx, fmt.Sprintf("own%d ", i)); n != 1 {
+				t.Errorf("remote %q: own%d printed %d times, want 1:\n%s", remote, i, n, ctx)
+			}
+		}
+		due := ctx[strings.Index(ctx, "Due:"):]
+		due = due[:strings.Index(due, "\n\n")]
+		if n := strings.Count(due, "own"); n != 5 {
+			t.Errorf("remote %q: Due block has %d items, want 5:\n%s", remote, n, ctx)
+		}
+		if rec := hookRecap(t, store, dir); !strings.HasPrefix(rec, "park: 5 due, 2 parked item(s) here") {
+			t.Errorf("remote %q: recap = %q", remote, rec)
 		}
 	}
 }

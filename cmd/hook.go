@@ -32,7 +32,7 @@ const hookPreambleCompact = "Parked items here (id name [tags]). Surface anythin
 // the agent; park stats counts only the items inside it as surfaced.
 const hookContextLimit = 2048
 
-// hookDueMax caps the Due block; the rest are named by a count line.
+// hookDueMax caps the Due block; the rest join the ranked list.
 const hookDueMax = 5
 
 // hookFileCommand and hookFileMatcher are the PostToolUse hook that surfaces
@@ -284,13 +284,15 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		// A failed list still leaves the Due block worth printing.
 		items, _ = store.List(park.ListFilter{Status: "active", Remote: remote})
 	}
-	due, err := store.Due(today, sessionRemote)
-	if err != nil || len(items)+len(due) == 0 {
+	// A failed Due is treated as no due items, like a failed List.
+	due, _ := store.Due(today, sessionRemote)
+	if len(items)+len(due) == 0 {
 		return nil
 	}
-	var overflow int
+	// Overflow due items join the ranked list, and so do no-remote ones.
+	var overflow []park.Item
 	if len(due) > hookDueMax {
-		overflow = len(due) - hookDueMax
+		overflow = due[hookDueMax:]
 		due = due[:hookDueMax]
 	}
 	inDue := map[string]bool{}
@@ -300,6 +302,15 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	var ranked []park.Item
 	for _, it := range items {
 		if !inDue[it.UID] {
+			ranked = append(ranked, it)
+		}
+	}
+	seenUID := map[string]bool{}
+	for _, it := range ranked {
+		seenUID[it.UID] = true
+	}
+	for _, it := range overflow {
+		if !seenUID[it.UID] {
 			ranked = append(ranked, it)
 		}
 	}
@@ -315,7 +326,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 	// the agent silently.
 	var counts []string
 	if len(due) > 0 {
-		counts = append(counts, fmt.Sprintf("%d due", len(due)+overflow))
+		counts = append(counts, fmt.Sprintf("%d due", len(due)))
 	}
 	if len(items) > 0 {
 		counts = append(counts, fmt.Sprintf("%d parked item(s) here", len(items)))
@@ -340,7 +351,7 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 			fmt.Fprintf(&index, "%s[%s]", sep, tags)
 		}
 		if it.Due != "" {
-			fmt.Fprintf(&index, " due %s", it.Due)
+			fmt.Fprintf(&index, "%sdue %s", sep, it.Due)
 		}
 		if len(preamble)+len("\n\n")+index.Len() <= hookContextLimit {
 			seen = append(seen, it.UID)
@@ -351,9 +362,6 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		index.WriteString("Due:\n")
 		for _, it := range due {
 			write(it)
-		}
-		if overflow > 0 {
-			fmt.Fprintf(&index, "+%d more due: park list\n", overflow)
 		}
 		if len(items) > 0 {
 			index.WriteString("\n")

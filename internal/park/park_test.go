@@ -717,7 +717,7 @@ func TestDue_ActiveItemsDueTodayOrEarlierOnRemoteOrNone(t *testing.T) {
 	for _, it := range got {
 		names = append(names, it.Name)
 	}
-	if len(names) != 2 || names[0] != "today-anywhere" || names[1] != "overdue-here" {
-		t.Errorf("Due = %q, want [today-anywhere overdue-here] (newest first)", names)
+	if len(names) != 2 || names[0] != "overdue-here" || names[1] != "today-anywhere" {
+		t.Errorf("Due = %q, want [overdue-here today-anywhere] (most overdue first)", names)
 	}
 }
