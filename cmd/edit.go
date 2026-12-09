@@ -69,7 +69,8 @@ func RunEdit(store *park.Store, args []string) error {
 		case "due":
 			f.Due = due
 		case "claim":
-			f.Claim = claim
+			v := normalizeClaim(*claim)
+			f.Claim = &v
 		}
 	})
 

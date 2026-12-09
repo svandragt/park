@@ -452,7 +452,11 @@ func hookFile(store *park.Store, in io.Reader, out io.Writer) error {
 
 	var lines strings.Builder
 	for _, it := range items {
-		fmt.Fprintf(&lines, "#%d  %s\n", it.ID, it.Name)
+		fmt.Fprintf(&lines, "#%d  %s", it.ID, it.Name)
+		if it.Claim != "" {
+			fmt.Fprintf(&lines, " claimed %s", claimLabel(it.Claim))
+		}
+		lines.WriteString("\n")
 	}
 	if err := json.NewEncoder(out).Encode(map[string]any{
 		"hookSpecificOutput": map[string]any{
@@ -533,17 +537,13 @@ func ticketKey(branch string) string {
 }
 
 // hookRank puts items on the session's branch first, then items tagged with
-// its ticket key, then the rest, then claimed items, and items due after
-// today last. Items printed
-// in the Due block never reach it. The 2 KB limit cuts
-// the list, so order decides what the agent sees. today is a YYYY-MM-DD
-// string, so dates compare as text.
+// its ticket key (claimed or not), then the rest, then other claimed items, and
+// items due after today last. Items printed in the Due block never reach it.
+// The 2 KB limit cuts the list, so order decides what the agent sees. today is
+// a YYYY-MM-DD string, so dates compare as text.
 func hookRank(it park.Item, branch, key, today string) int {
 	if it.Due > today {
 		return 4
-	}
-	if it.Claim != "" {
-		return 3
 	}
 	if branch != "" && it.Branch == branch {
 		return 0
@@ -555,17 +555,26 @@ func hookRank(it park.Item, branch, key, today string) int {
 			}
 		}
 	}
+	if it.Claim != "" {
+		return 3
+	}
 	return 2
 }
 
 var claimURLRe = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/(pull|issues)/(\d+)$`)
 
+const claimLabelMax = 60
+
 // claimLabel shortens a GitHub pull or issue URL to PR#N or issue#N, so a
-// claim costs little of the 2 KB preview; any other text is returned as is.
+// claim costs little of the 2 KB preview; any other text is cut to
+// claimLabelMax runes, ending in an ellipsis when it is longer.
 func claimLabel(link string) string {
 	m := claimURLRe.FindStringSubmatch(link)
 	switch {
 	case m == nil:
+		if r := []rune(link); len(r) > claimLabelMax {
+			return string(r[:claimLabelMax-1]) + "…"
+		}
 		return link
 	case m[1] == "pull":
 		return "PR#" + m[2]

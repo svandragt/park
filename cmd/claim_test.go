@@ -1,10 +1,17 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/svandragt/park/internal/park"
+	"github.com/svandragt/park/internal/synclog"
 )
+
+// recSink records the events a store emits.
+type recSink struct{ events []synclog.Event }
+
+func (r *recSink) Emit(ev synclog.Event) error { r.events = append(r.events, ev); return nil }
 
 func TestRunClaim_StoresLinkAndUnclaimClearsIt(t *testing.T) {
 	s := newTestStore(t)
@@ -96,9 +103,112 @@ func TestClaimLabel(t *testing.T) {
 		"https://gitlab.com/o/r/pull/727":     "https://gitlab.com/o/r/pull/727",
 		"https://github.com/o/r":              "https://github.com/o/r",
 		"wyse session":                        "wyse session",
+		strings.Repeat("x", 60):               strings.Repeat("x", 60),
+		strings.Repeat("é", 61):               strings.Repeat("é", 59) + "…",
 	} {
 		if got := claimLabel(link); got != want {
 			t.Errorf("claimLabel(%q) = %q, want %q", link, got, want)
 		}
+	}
+}
+
+func TestRunClaim_RefusesAnotherHolderNamingIt(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "foo"})
+	held := "https://github.com/o/r/pull/1"
+	s.Update(id, park.UpdateFields{Claim: &held})
+	sink := &recSink{}
+	s.SetSink(sink)
+
+	err := RunClaim(s, []string{"1", "https://github.com/o/r/pull/2"})
+	if err == nil {
+		t.Fatal("expected an error for an item another session holds")
+	}
+	for _, want := range []string{held, "park edit 1 --claim"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	}
+	if got, _ := s.Get(id); got.Claim != held {
+		t.Errorf("claim = %q, want unchanged %q", got.Claim, held)
+	}
+	if len(sink.events) != 0 {
+		t.Errorf("a refused claim emitted %d event(s)", len(sink.events))
+	}
+}
+
+func TestRunClaim_SameLinkSucceedsAndWritesNothing(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "foo"})
+	held := "wyse session"
+	s.Update(id, park.UpdateFields{Claim: &held})
+	sink := &recSink{}
+	s.SetSink(sink)
+
+	out := captureStdout(t, func() error { return RunClaim(s, []string{"1", " wyse   session "}) })
+
+	if !strings.Contains(out, "claimed") {
+		t.Errorf("output = %q, want a success line", out)
+	}
+	if len(sink.events) != 0 {
+		t.Errorf("re-claiming with the same link emitted %d event(s)", len(sink.events))
+	}
+}
+
+func TestRunClaim_RefusesNonActiveItems(t *testing.T) {
+	for _, status := range []string{"resolved", "archived"} {
+		s := newTestStore(t)
+		id, _ := s.Add(park.Item{Name: "foo"})
+		s.SetStatus(id, status)
+		sink := &recSink{}
+		s.SetSink(sink)
+
+		if err := RunClaim(s, []string{"1", "a thread"}); err == nil {
+			t.Errorf("%s: expected an error", status)
+		}
+		if got, _ := s.Get(id); got.Claim != "" {
+			t.Errorf("%s: claim = %q, want empty", status, got.Claim)
+		}
+		if len(sink.events) != 0 {
+			t.Errorf("%s: a refused claim emitted %d event(s)", status, len(sink.events))
+		}
+	}
+}
+
+func TestRunClaim_NormalisesWhitespace(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "foo"})
+
+	captureStdout(t, func() error { return RunClaim(s, []string{"1", "line one\n\tline   two\n"}) })
+	if got, _ := s.Get(id); got.Claim != "line one line two" {
+		t.Errorf("claim = %q, want 'line one line two'", got.Claim)
+	}
+
+	other, _ := s.Add(park.Item{Name: "bar"})
+	if err := RunClaim(s, []string{"2", " \n\t "}); err == nil {
+		t.Error("a whitespace-only claim: expected the usage error")
+	}
+	if got, _ := s.Get(other); got.Claim != "" {
+		t.Errorf("whitespace-only claim stored %q, want empty", got.Claim)
+	}
+}
+
+func TestRunEdit_ClaimNormalisesWhitespaceAndReplaces(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "foo"})
+	old := "old holder"
+	s.Update(id, park.UpdateFields{Claim: &old})
+
+	if err := RunEdit(s, []string{"1", "--claim", "a\nb   c"}); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if got, _ := s.Get(id); got.Claim != "a b c" {
+		t.Errorf("claim = %q, want 'a b c' (replaced, one line)", got.Claim)
+	}
+	if err := RunEdit(s, []string{"1", "--claim", " \n "}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got, _ := s.Get(id); got.Claim != "" {
+		t.Errorf("whitespace-only --claim left %q, want empty", got.Claim)
 	}
 }

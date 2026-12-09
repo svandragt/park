@@ -448,6 +448,23 @@ func TestHookFile_SurfacesItemNamingTheFile(t *testing.T) {
 	}
 }
 
+func TestHookFile_LineShowsClaim(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	a, _ := store.Add(park.Item{Name: "taken", Body: "see cmd/hook.go", Remote: testRemote, Claim: "https://github.com/o/r/pull/727"})
+	b, _ := store.Add(park.Item{Name: "free", Body: "see cmd/hook.go", Remote: testRemote})
+
+	lines := hookFileLines(t, hookFileOut(t, store, dir, "s1", filepath.Join(dir, "cmd", "hook.go")))
+
+	want := []string{fmt.Sprintf("#%d  taken claimed PR#727", a), fmt.Sprintf("#%d  free", b)}
+	slices.Sort(lines)
+	slices.Sort(want)
+	if !reflect.DeepEqual(lines, want) {
+		t.Errorf("lines = %q, want %q", lines, want)
+	}
+}
+
 func TestHookFile_ShowsEachItemOncePerSession(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	store := newTestStore(t)
@@ -773,7 +790,7 @@ func TestHookRank_FutureDatesSink(t *testing.T) {
 	}
 }
 
-func TestHookRank_ClaimedSinkBelowUnclaimedButAboveFuture(t *testing.T) {
+func TestHookRank_ClaimedSinkBelowUnclaimedButKeepOwnBranchAndTicket(t *testing.T) {
 	const today = "2026-11-30"
 	for _, tc := range []struct {
 		name string
@@ -781,9 +798,10 @@ func TestHookRank_ClaimedSinkBelowUnclaimedButAboveFuture(t *testing.T) {
 		want int
 	}{
 		{"claimed sinks below plain items", park.Item{Claim: "x"}, 3},
-		{"claimed sinks below the branch", park.Item{Branch: "b", Claim: "x"}, 3},
-		{"claimed sinks below the ticket key", park.Item{Tags: "ABC-1", Claim: "x"}, 3},
+		{"claimed on the branch keeps rank 0", park.Item{Branch: "b", Claim: "x"}, 0},
+		{"claimed with the ticket key keeps rank 1", park.Item{Tags: "ABC-1", Claim: "x"}, 1},
 		{"future due sinks below claimed", park.Item{Claim: "x", Due: "2026-12-01"}, 4},
+		{"future due sinks below claimed on the branch", park.Item{Branch: "b", Claim: "x", Due: "2026-12-01"}, 4},
 		{"future due alone", park.Item{Due: "2026-12-01"}, 4},
 		{"unclaimed plain", park.Item{}, 2},
 	} {

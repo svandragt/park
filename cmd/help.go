@@ -16,7 +16,7 @@ Commands:
   done <id>        Mark item resolved (use - for most recent)
   archive <id>     Archive item
   reopen <id>      Move item back to active
-  claim <id> <link>  Mark an item as being worked on, by a PR, issue or thread link (done and archive clear it)
+  claim <id> <link>  Mark an item as being worked on, by a PR, issue or thread link; refuses an item another claim holds (edit --claim replaces it), and closing the item clears it
   unclaim <id>     Clear the claim on an item
   delete <id>      Hard-delete an item
   prune            Hard-delete resolved/archived items older than --days (default 30)
