@@ -72,6 +72,7 @@ Things to preserve when changing this code:
   this device's own log, growing it without bound. `TestFold_EmitsNothing` guards this.
 - **Events apply in timestamp order across all logs**, not file by file: an edit from one
   machine can reference an item added on another.
+- **Event timestamps keep their fraction of a second.** `normalizeTS` folds `ts` to `YYYY-MM-DD HH:MM:SS.fffffffff` with trailing zeros trimmed, so text order equals time order and two writes in one second both apply. Truncating it to whole seconds makes the second write tie with the first, and other devices drop it. Local writes still store the seconds-only `CURRENT_TIMESTAMP`, which sorts before any fractional value of the same second. A device that folded events on an older binary needs `park rebuild --yes` to recover the edits it dropped.
 - **A log may be delivered mid-append.** Readers stop at the last newline and leave the
   offset there.
 - **`uid` is the identity; the integer id is a local display handle.** Never match items

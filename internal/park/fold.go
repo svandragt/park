@@ -102,10 +102,10 @@ func (s *Store) ResetLocal() (dropped int64, err error) {
 // applyEvent applies one event via direct SQL (no sink emission) and
 // reports whether it changed anything.
 func applyEvent(tx *sql.Tx, ev synclog.Event) (int, error) {
-	// updated_at elsewhere in this package (e.g. Prune's cutoff) is always
-	// compared in SQLite's own "YYYY-MM-DD HH:MM:SS" text form; an event's
-	// RFC3339 ts must be normalised to that form too, or the '-'/'T'
-	// difference in the two formats biases the "<" comparison below.
+	// updated_at elsewhere in this package (e.g. Prune's cutoff) is compared
+	// in SQLite's own "YYYY-MM-DD HH:MM:SS" text form; an event's RFC3339 ts
+	// must be normalised to that form too, or the '-'/'T' difference in the
+	// two formats biases the "<" comparison below.
 	ts := normalizeTS(ev.TS)
 
 	switch ev.Op {
@@ -179,12 +179,16 @@ func strOr(v any, def string) string {
 }
 
 // normalizeTS converts an event's RFC3339Nano ts to SQLite's own
-// "YYYY-MM-DD HH:MM:SS" text form. If parsing fails the raw string is used
-// as a last resort, so a malformed ts can't abort the whole fold.
+// "YYYY-MM-DD HH:MM:SS" text form, keeping the fraction of a second so two
+// writes within one second still order. Go trims the fraction's trailing
+// zeros, so text order equals time order, and a fraction-less value (a local
+// write's CURRENT_TIMESTAMP) sorts before any fractional one of that second.
+// If parsing fails the raw string is used as a last resort, so a malformed ts
+// can't abort the whole fold.
 func normalizeTS(ts string) string {
 	t, err := time.Parse(time.RFC3339Nano, ts)
 	if err != nil {
 		return ts
 	}
-	return t.UTC().Format("2006-01-02 15:04:05")
+	return t.UTC().Format("2006-01-02 15:04:05.999999999")
 }
