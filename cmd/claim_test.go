@@ -212,3 +212,48 @@ func TestRunEdit_ClaimNormalisesWhitespaceAndReplaces(t *testing.T) {
 		t.Errorf("whitespace-only --claim left %q, want empty", got.Claim)
 	}
 }
+
+func TestRunEdit_ClaimIsRefusedOnAnItemThatIsNotActive(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "foo"})
+	s.SetStatus(id, "resolved")
+	sink := &recSink{}
+	s.SetSink(sink)
+
+	if err := RunEdit(s, []string{"1", "--claim", "a thread"}); err == nil || !strings.Contains(err.Error(), "resolved") {
+		t.Errorf("claim on a resolved item: error = %v, want one naming the status", err)
+	}
+	if err := RunEdit(s, []string{"1", "--claim", "a thread", "--status", "archived"}); err == nil {
+		t.Error("claim with --status archived: expected an error")
+	}
+	if got, _ := s.Get(id); got.Claim != "" || got.Status != "resolved" {
+		t.Errorf("claim = %q, status = %q, want empty and resolved", got.Claim, got.Status)
+	}
+	if len(sink.events) != 0 {
+		t.Errorf("refused edits emitted %d event(s)", len(sink.events))
+	}
+
+	captureStdout(t, func() error { return RunEdit(s, []string{"1", "--claim", "a thread", "--status", "active"}) })
+	if got, _ := s.Get(id); got.Claim != "a thread" || got.Status != "active" {
+		t.Errorf("claim = %q, status = %q, want 'a thread' and active (reopened in the same edit)", got.Claim, got.Status)
+	}
+
+	if err := RunEdit(s, []string{"1", "--claim", "a thread", "--status", "resolved"}); err == nil {
+		t.Error("claim with --status resolved on an active item: expected an error")
+	}
+}
+
+func TestRunEdit_ClearingAClaimIsAllowedOnAnItemThatIsNotActive(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "foo"})
+	left := "left over"
+	s.Update(id, park.UpdateFields{Claim: &left})
+	s.DB().Exec(`UPDATE parks SET status = 'resolved' WHERE id = ?`, id)
+
+	if err := RunEdit(s, []string{"1", "--claim", ""}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if got, _ := s.Get(id); got.Claim != "" {
+		t.Errorf("claim = %q, want empty", got.Claim)
+	}
+}

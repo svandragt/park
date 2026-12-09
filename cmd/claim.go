@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -24,20 +25,14 @@ func RunClaim(store *park.Store, args []string) error {
 	if link == "" {
 		return fmt.Errorf("usage: park claim <id> <link>")
 	}
-	it, err := store.Get(id)
-	if err != nil {
-		return err
-	}
-	switch {
-	case it.Status != "active":
-		return fmt.Errorf("#%d is %s; only an active item can be claimed", id, it.Status)
-	case it.Claim == link:
-		fmt.Printf("#%d claimed by %s\n", id, link)
-		return nil
-	case it.Claim != "":
-		return fmt.Errorf("#%d is already claimed by %s; park edit %d --claim <link> replaces it", id, it.Claim, id)
-	}
-	if err := store.Update(id, park.UpdateFields{Claim: &link}); err != nil {
+	var inactive *park.NotActiveError
+	var held *park.ClaimedError
+	switch err := store.Claim(id, link); {
+	case errors.As(err, &inactive):
+		return fmt.Errorf("#%d is %s; only an active item can be claimed", id, inactive.Status)
+	case errors.As(err, &held):
+		return fmt.Errorf("#%d is already claimed by %s; park edit %d --claim <link> replaces it", id, held.Holder, id)
+	case err != nil:
 		return err
 	}
 	fmt.Printf("#%d claimed by %s\n", id, link)

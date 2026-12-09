@@ -352,3 +352,70 @@ func TestFold_OlderSameSecondEventLosesToNewerRow(t *testing.T) {
 		t.Errorf("name = %q, want newer", it.Name)
 	}
 }
+
+// A binary from before claims wrote close events without a claim field, so
+// the fold clears the claim of an item the event closes.
+func TestFold_CloseEventWithoutClaimFieldClearsTheClaim(t *testing.T) {
+	for _, c := range []struct{ op, status string }{{"status", "resolved"}, {"status", "archived"}, {"edit", "resolved"}} {
+		t.Run(c.op+" "+c.status, func(t *testing.T) {
+			s := newTestStore(t)
+			sink := &fakeSink{}
+			s.SetSink(sink)
+			dir := t.TempDir()
+			uid := synclog.NewULID()
+			for _, ev := range []synclog.Event{
+				{UID: uid, Op: "add", TS: "2026-01-01T00:00:00Z", Device: "host1", Fields: map[string]any{"name": "a"}},
+				{UID: uid, Op: "edit", TS: "2026-01-01T00:00:01Z", Fields: map[string]any{"claim": "thread one"}},
+				{UID: uid, Op: c.op, TS: "2026-01-01T00:00:02Z", Fields: map[string]any{"status": c.status}},
+			} {
+				if err := synclog.Append(dir, "host1", ev); err != nil {
+					t.Fatalf("append: %v", err)
+				}
+			}
+
+			if _, err := s.Fold(dir); err != nil {
+				t.Fatalf("fold: %v", err)
+			}
+
+			it, err := s.GetByUID(uid)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if it.Status != c.status || it.Claim != "" {
+				t.Errorf("status = %q, claim = %q, want %q and empty", it.Status, it.Claim, c.status)
+			}
+			if len(sink.events) != 0 {
+				t.Errorf("fold emitted %d event(s)", len(sink.events))
+			}
+		})
+	}
+}
+
+// RFC 3339 text order is not time order: "...05.3Z" sorts before "...05Z"
+// because '.' sorts before 'Z'. The fold must order events by time, or an
+// edit from another device is applied before the add it belongs to.
+func TestFold_OrdersFractionalAndWholeSecondTimestampsByTime(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	uid := synclog.NewULID()
+	for device, ev := range map[string]synclog.Event{
+		"host1": {UID: uid, Op: "add", TS: "2026-01-01T10:00:05Z", Device: "host1", Fields: map[string]any{"name": "a"}},
+		"host2": {UID: uid, Op: "edit", TS: "2026-01-01T10:00:05.3Z", Fields: map[string]any{"name": "edited"}},
+	} {
+		if err := synclog.Append(dir, device, ev); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+	}
+
+	if _, err := s.Fold(dir); err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+
+	it, err := s.GetByUID(uid)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if it.Name != "edited" {
+		t.Errorf("name = %q, want edited", it.Name)
+	}
+}

@@ -808,3 +808,45 @@ func TestDue_ActiveItemsDueTodayOrEarlierOnRemoteOrNone(t *testing.T) {
 		t.Errorf("Due = %q, want [overdue-here today-anywhere] (most overdue first)", names)
 	}
 }
+
+func TestClaim_SecondClaimIsRefusedAndEmitsNothing(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "x"})
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	if err := s.Claim(id, "first"); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if len(sink.events) != 1 || sink.events[0].Op != "edit" || sink.events[0].Fields["claim"] != "first" {
+		t.Fatalf("events after first claim = %+v, want one edit carrying the claim", sink.events)
+	}
+
+	var held *park.ClaimedError
+	if err := s.Claim(id, "second"); !errors.As(err, &held) || held.Holder != "first" {
+		t.Errorf("second claim error = %v, want ClaimedError naming first", err)
+	}
+	if got, _ := s.Get(id); got.Claim != "first" {
+		t.Errorf("claim = %q, want first", got.Claim)
+	}
+	if err := s.Claim(id, "first"); err != nil {
+		t.Errorf("same-link claim: %v, want a no-op success", err)
+	}
+	if len(sink.events) != 1 {
+		t.Errorf("refused and repeated claims emitted %d event(s), want 1 in total", len(sink.events))
+	}
+}
+
+func TestClaim_RefusesMissingAndNonActiveItems(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "x"})
+	s.SetStatus(id, "resolved")
+
+	var inactive *park.NotActiveError
+	if err := s.Claim(id, "a"); !errors.As(err, &inactive) || inactive.Status != "resolved" {
+		t.Errorf("claim on a resolved item = %v, want NotActiveError for resolved", err)
+	}
+	if err := s.Claim(999, "a"); err != park.ErrNotFound {
+		t.Errorf("claim on an unknown id = %v, want ErrNotFound", err)
+	}
+}

@@ -2,6 +2,7 @@ package park
 
 import (
 	"database/sql"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -60,11 +61,20 @@ func (s *Store) Fold(dir string) (applied int, err error) {
 
 	// An edit/status/delete can reference an item whose add arrived from a
 	// different machine's log, so events from all files must be applied in
-	// timestamp order rather than file by file.
-	sort.SliceStable(all, func(i, j int) bool { return all[i].TS < all[j].TS })
+	// timestamp order rather than file by file. Raw RFC 3339 text is not time
+	// order ("...05.3Z" sorts before "...05Z"), so sort on the normalised form.
+	type stamped struct {
+		ev synclog.Event
+		ts string
+	}
+	ordered := make([]stamped, len(all))
+	for i, ev := range all {
+		ordered[i] = stamped{ev, normalizeTS(ev.TS)}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].ts < ordered[j].ts })
 
-	for _, ev := range all {
-		n, err := applyEvent(tx, ev)
+	for _, o := range ordered {
+		n, err := applyEvent(tx, o.ev)
 		if err != nil {
 			return 0, err
 		}
@@ -126,10 +136,16 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 		return int(n), nil
 
 	case "edit", "status":
+		fields := ev.Fields
+		if st := str(fields["status"]); st == "resolved" || st == "archived" {
+			// Events from binaries before claims carry no claim field when they close an item.
+			fields = maps.Clone(fields)
+			fields["claim"] = ""
+		}
 		sets := []string{"updated_at = ?"}
 		args := []any{ts}
 		for field, col := range editableColumns {
-			if v, ok := ev.Fields[field]; ok {
+			if v, ok := fields[field]; ok {
 				sets = append(sets, col+" = ?")
 				args = append(args, str(v))
 			}

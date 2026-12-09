@@ -11,6 +11,16 @@ import (
 
 var ErrNotFound = errors.New("park item not found")
 
+// NotActiveError reports a claim on an item whose status is not active.
+type NotActiveError struct{ Status string }
+
+func (e *NotActiveError) Error() string { return "item is " + e.Status + ", not active" }
+
+// ClaimedError reports a claim on an item another claim already holds.
+type ClaimedError struct{ Holder string }
+
+func (e *ClaimedError) Error() string { return "item is already claimed by " + e.Holder }
+
 type Item struct {
 	ID          int64
 	Name        string
@@ -270,6 +280,33 @@ type UpdateFields struct {
 	Branch      *string
 	Due         *string
 	Claim       *string
+}
+
+// Claim sets the claim of an active, unclaimed item in one statement, so two
+// sessions cannot both win. Claiming with the link the item already holds
+// succeeds and writes nothing.
+func (s *Store) Claim(id int64, link string) error {
+	res, err := s.db.Exec(`UPDATE parks SET claim = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'active' AND claim = ''`, link, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		if uid, err := s.uidFor(id); err == nil {
+			s.emit(synclog.Event{UID: uid, Op: "edit", TS: time.Now().UTC().Format(time.RFC3339Nano), Fields: map[string]any{"claim": link}})
+		}
+		return nil
+	}
+	it, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case it.Status != "active":
+		return &NotActiveError{it.Status}
+	case it.Claim == link:
+		return nil
+	}
+	return &ClaimedError{it.Claim}
 }
 
 func (s *Store) Update(id int64, f UpdateFields) error {

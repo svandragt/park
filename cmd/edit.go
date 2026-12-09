@@ -121,11 +121,21 @@ func RunEdit(store *park.Store, args []string) error {
 		}
 	}
 
+	claiming := f.Claim != nil && *f.Claim != ""
 	var prev *park.Item
-	if statusSet {
+	if statusSet || claiming {
 		var err error
 		if prev, err = store.Get(id); err != nil {
 			return err
+		}
+	}
+	if claiming {
+		effective := prev.Status
+		if statusSet {
+			effective = *status
+		}
+		if effective != "active" {
+			return fmt.Errorf("#%d is %s; only an active item can be claimed", id, effective)
 		}
 	}
 	if err := store.Update(id, f); err != nil {
