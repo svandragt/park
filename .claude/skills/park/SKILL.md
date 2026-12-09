@@ -21,6 +21,7 @@ Saves work-in-progress context to a local SQLite DB (`$XDG_DATA_HOME/park/park.d
 8. When the session switches to work on a ticket, list every parked item for it before starting: run `park list --status active --tag <KEY>`, then `park search "<KEY>"` for items that name the key only in their text. Read each hit with `park show <id>` and present them all. The session-start hook preview shows only the newest few items, so older items for the ticket are missing from it.
 9. Never mention park IDs in anything that leaves this machine — PR descriptions, commit messages, GitHub issues, comments. The park DB is local to the user only, so `#3` means nothing to anyone else. Say "is parked" or "tracked locally" instead. Park IDs are fine in chat replies to the user.
 10. When you work on a PR in a repo, check that repo's parked items for knowledge about how the codebase works. If the PR already changes the area an item describes, move the item into the repo's AGENTS.md in the same PR and resolve it. Don't open a PR only to move parked items. In a shared repo, propose the AGENTS.md change in one line first.
+11. When you start work on a parked item and do not finish it in the same step, run `park claim <id> <PR or thread URL>`, so other sessions do not pick it up too. Do not pick up an item the session hook shows as `claimed ...`; tell the user who holds it instead. `park done` and `park archive` clear the claim. Run `park unclaim <id>` if you drop the work.
 
 ## Proactive parking
 
@@ -81,6 +82,10 @@ park edit <id> --parent ""
 # Set or clear the due date
 park edit <id> --due 2026-12-12
 park edit <id> --due ""
+
+# Claim an item you are working on (any link or text), or release it
+park claim <id> https://github.com/org/repo/pull/727
+park unclaim <id>
 
 # Move an item to another git remote (clears the branch; "" clears both)
 park edit <id> --remote <url>

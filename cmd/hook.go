@@ -23,10 +23,10 @@ const hookCommand = "park hook run"
 // hookPreamble frames the item list for the agent. The "do not act on it
 // unprompted" clause is load-bearing: without it a parked item reads as a
 // to-do list and the agent starts working on it.
-const hookPreamble = "Parked items for this session (park CLI). Surface anything relevant to the task at hand; do not act on it unprompted. This list shows names, tags and optional due dates, so before you start a task, run park search <keywords> and, for a ticket, park list --tag <KEY>. Use park show <id> for detail."
+const hookPreamble = "Parked items for this session (park CLI). Surface anything relevant to the task at hand; do not act on it unprompted. This list shows names, tags, optional due dates and claims (where work on an item is already under way), so before you start a task, run park search <keywords> and, for a ticket, park list --tag <KEY>. Use park show <id> for detail."
 
 // hookPreambleCompact says the same in fewer bytes, for the compact index.
-const hookPreambleCompact = "Parked items for this session (id name [tags] [due date]). Surface anything relevant; do not act on it unprompted. Before a task: park search <words>; for a ticket, park list --tag <KEY>; park show <id> for detail."
+const hookPreambleCompact = "Parked items for this session (id name [tags] [due date] [claimed]). Surface anything relevant; do not act on it unprompted. Before a task: park search <words>; for a ticket, park list --tag <KEY>; park show <id> for detail."
 
 // hookContextLimit is how many bytes of additionalContext Claude Code shows
 // the agent; park stats counts only the items inside it as surfaced.
@@ -361,6 +361,9 @@ func hookRun(store *park.Store, in io.Reader, out io.Writer, compact bool, today
 		if it.Due != "" {
 			fmt.Fprintf(&index, "%sdue %s", sep, it.Due)
 		}
+		if it.Claim != "" {
+			fmt.Fprintf(&index, "%sclaimed %s", sep, claimLabel(it.Claim))
+		}
 		if len(preamble)+len("\n\n")+index.Len() <= hookContextLimit {
 			seen = append(seen, it.UID)
 		}
@@ -530,12 +533,16 @@ func ticketKey(branch string) string {
 }
 
 // hookRank puts items on the session's branch first, then items tagged with
-// its ticket key, then the rest, and items due after today last. Items printed
+// its ticket key, then the rest, then claimed items, and items due after
+// today last. Items printed
 // in the Due block never reach it. The 2 KB limit cuts
 // the list, so order decides what the agent sees. today is a YYYY-MM-DD
 // string, so dates compare as text.
 func hookRank(it park.Item, branch, key, today string) int {
 	if it.Due > today {
+		return 4
+	}
+	if it.Claim != "" {
 		return 3
 	}
 	if branch != "" && it.Branch == branch {
@@ -549,4 +556,20 @@ func hookRank(it park.Item, branch, key, today string) int {
 		}
 	}
 	return 2
+}
+
+var claimURLRe = regexp.MustCompile(`^https://github\.com/[^/]+/[^/]+/(pull|issues)/(\d+)$`)
+
+// claimLabel shortens a GitHub pull or issue URL to PR#N or issue#N, so a
+// claim costs little of the 2 KB preview; any other text is returned as is.
+func claimLabel(link string) string {
+	m := claimURLRe.FindStringSubmatch(link)
+	switch {
+	case m == nil:
+		return link
+	case m[1] == "pull":
+		return "PR#" + m[2]
+	default:
+		return "issue#" + m[2]
+	}
 }

@@ -38,3 +38,15 @@ func TestRunList_PrintsDueWhenSet(t *testing.T) {
 		t.Errorf("want exactly one due line, 'due 2026-12-12':\n%s", out)
 	}
 }
+
+func TestRunList_PrintsClaimWhenSet(t *testing.T) {
+	s := newTestStore(t)
+	s.Add(park.Item{Name: "taken", Claim: "https://github.com/o/r/pull/727"})
+	s.Add(park.Item{Name: "free"})
+
+	out := captureStdout(t, func() error { return RunList(s, nil) })
+
+	if strings.Count(out, "claimed ") != 1 || !strings.Contains(out, "claimed https://github.com/o/r/pull/727") {
+		t.Errorf("want exactly one claimed line with the full link:\n%s", out)
+	}
+}

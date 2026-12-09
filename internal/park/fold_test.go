@@ -249,3 +249,39 @@ func TestFold_AddWithDueOnFreshStore(t *testing.T) {
 		t.Errorf("due = %+v, want 2026-12-12", it)
 	}
 }
+
+func TestFold_AppliesClaimFromAddEditAndStatus(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	uid := synclog.NewULID()
+	appendEv := func(ev synclog.Event) {
+		t.Helper()
+		if err := synclog.Append(dir, "host1", ev); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if _, err := s.Fold(dir); err != nil {
+			t.Fatalf("fold: %v", err)
+		}
+	}
+	claimOf := func() string {
+		t.Helper()
+		it, err := s.GetByUID(uid)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		return it.Claim
+	}
+
+	appendEv(synclog.Event{UID: uid, Op: "add", TS: "2026-01-01T00:00:00Z", Device: "host1", Fields: map[string]any{"name": "a", "claim": "thread one"}})
+	if got := claimOf(); got != "thread one" {
+		t.Errorf("claim after add = %q, want 'thread one'", got)
+	}
+	appendEv(synclog.Event{UID: uid, Op: "edit", TS: "2026-01-01T00:00:01Z", Fields: map[string]any{"claim": "https://github.com/o/r/pull/727"}})
+	if got := claimOf(); got != "https://github.com/o/r/pull/727" {
+		t.Errorf("claim after edit = %q", got)
+	}
+	appendEv(synclog.Event{UID: uid, Op: "status", TS: "2026-01-01T00:00:02Z", Fields: map[string]any{"status": "resolved", "claim": ""}})
+	if got := claimOf(); got != "" {
+		t.Errorf("claim after a status event with an empty claim = %q, want empty", got)
+	}
+}

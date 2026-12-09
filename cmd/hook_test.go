@@ -760,9 +760,9 @@ func TestHookRank_FutureDatesSink(t *testing.T) {
 		it   park.Item
 		want int
 	}{
-		{"future sinks below plain items", park.Item{Due: "2026-12-01"}, 3},
-		{"future sinks below the branch", park.Item{Branch: "b", Due: "2026-12-01"}, 3},
-		{"future sinks below the ticket key", park.Item{Tags: "ABC-1", Due: "2026-12-01"}, 3},
+		{"future sinks below plain items", park.Item{Due: "2026-12-01"}, 4},
+		{"future sinks below the branch", park.Item{Branch: "b", Due: "2026-12-01"}, 4},
+		{"future sinks below the ticket key", park.Item{Tags: "ABC-1", Due: "2026-12-01"}, 4},
 		{"no date on the branch", park.Item{Branch: "b"}, 0},
 		{"no date with the ticket key", park.Item{Tags: "x,abc-1"}, 1},
 		{"no date, nothing else", park.Item{}, 2},
@@ -770,6 +770,70 @@ func TestHookRank_FutureDatesSink(t *testing.T) {
 		if got := hookRank(tc.it, "b", "ABC-1", today); got != tc.want {
 			t.Errorf("%s: hookRank = %d, want %d", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestHookRank_ClaimedSinkBelowUnclaimedButAboveFuture(t *testing.T) {
+	const today = "2026-11-30"
+	for _, tc := range []struct {
+		name string
+		it   park.Item
+		want int
+	}{
+		{"claimed sinks below plain items", park.Item{Claim: "x"}, 3},
+		{"claimed sinks below the branch", park.Item{Branch: "b", Claim: "x"}, 3},
+		{"claimed sinks below the ticket key", park.Item{Tags: "ABC-1", Claim: "x"}, 3},
+		{"future due sinks below claimed", park.Item{Claim: "x", Due: "2026-12-01"}, 4},
+		{"future due alone", park.Item{Due: "2026-12-01"}, 4},
+		{"unclaimed plain", park.Item{}, 2},
+	} {
+		if got := hookRank(tc.it, "b", "ABC-1", today); got != tc.want {
+			t.Errorf("%s: hookRank = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestHookRun_PreviewLineShowsClaim(t *testing.T) {
+	for _, compact := range []bool{true, false} {
+		t.Run(fmt.Sprintf("compact=%v", compact), func(t *testing.T) {
+			store := newTestStore(t)
+			dir := newTestRepo(t, testRemote)
+			store.Add(park.Item{Name: "pr item", Remote: testRemote, Tags: "t1", Due: "2026-12-12", Claim: "https://github.com/o/r/pull/727"})
+			store.Add(park.Item{Name: "thread item", Remote: testRemote, Claim: "wyse session"})
+			store.Add(park.Item{Name: "free", Remote: testRemote})
+
+			ctx := hookContext(t, store, dir, compact)
+
+			sep := "  "
+			if compact {
+				sep = " "
+			}
+			if !strings.Contains(ctx, "due 2026-12-12"+sep+"claimed PR#727\n") {
+				t.Errorf("claimed label does not follow the due date after the same separator:\n%s", ctx)
+			}
+			if !strings.Contains(ctx, "thread item"+sep+"claimed wyse session\n") {
+				t.Errorf("a non-URL claim is not shown unchanged:\n%s", ctx)
+			}
+			if strings.Contains(ctx, "free"+sep+"claimed") {
+				t.Errorf("an unclaimed item got a claimed suffix:\n%s", ctx)
+			}
+			if compact && !strings.Contains(ctx, "[claimed]") {
+				t.Errorf("compact preamble does not mention claimed:\n%s", ctx)
+			}
+		})
+	}
+}
+
+func TestHookRun_ClaimedItemsListAfterUnclaimedBeforeFuture(t *testing.T) {
+	store := newTestStore(t)
+	dir := newTestRepo(t, testRemote)
+	store.Add(park.Item{Name: "future", Remote: testRemote, Due: "2026-12-01"})
+	store.Add(park.Item{Name: "plain", Remote: testRemote})
+	store.Add(park.Item{Name: "taken", Remote: testRemote, Claim: "x"})
+
+	want := []string{"plain", "taken", "future"}
+	if got := contextNames(hookContext(t, store, dir, true), want...); !reflect.DeepEqual(got, want) {
+		t.Errorf("order = %q, want %q", got, want)
 	}
 }
 
