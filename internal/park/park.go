@@ -368,6 +368,7 @@ func (s *Store) Update(id int64, f UpdateFields) error {
 		args = append(args, *f.Due)
 		fields["due"] = *f.Due
 	}
+	claiming := f.Claim != nil && *f.Claim != ""
 	if f.Claim != nil {
 		sets = append(sets, "claim = ?")
 		args = append(args, *f.Claim)
@@ -382,13 +383,20 @@ func (s *Store) Update(id int64, f UpdateFields) error {
 		query += ", " + s
 	}
 	query += " WHERE id = ?"
+	if claiming {
+		// A close can run between the caller's status check and this write; then nothing is written.
+		query += " AND status = 'active'"
+	}
 	res, err := s.db.Exec(query, args...)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrNotFound
+	if n, _ := res.RowsAffected(); n == 0 {
+		it, err := s.Get(id)
+		if err != nil {
+			return err
+		}
+		return &NotActiveError{it.Status}
 	}
 	if uid, err := s.uidFor(id); err == nil {
 		s.emit(synclog.Event{UID: uid, Op: "edit", TS: time.Now().UTC().Format(time.RFC3339Nano), Fields: fields})

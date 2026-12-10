@@ -2,7 +2,6 @@ package park
 
 import (
 	"database/sql"
-	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -136,16 +135,10 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 		return int(n), nil
 
 	case "edit", "status":
-		fields := ev.Fields
-		if st := str(fields["status"]); st == "resolved" || st == "archived" {
-			// Events from binaries before claims carry no claim field when they close an item.
-			fields = maps.Clone(fields)
-			fields["claim"] = ""
-		}
 		sets := []string{"updated_at = ?"}
 		args := []any{ts}
 		for field, col := range editableColumns {
-			if v, ok := fields[field]; ok {
+			if v, ok := ev.Fields[field]; ok {
 				sets = append(sets, col+" = ?")
 				args = append(args, str(v))
 			}
@@ -157,6 +150,11 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 		query := "UPDATE parks SET " + strings.Join(sets, ", ") + " WHERE uid = ? AND updated_at < ?"
 		res, err := tx.Exec(query, args...)
 		if err != nil {
+			return 0, err
+		}
+		// A closed item holds no claim, whatever order the close and a claim
+		// edit sort in, and whether or not the close event carries a claim field.
+		if _, err := tx.Exec(`UPDATE parks SET claim = '' WHERE uid = ? AND status IN ('resolved', 'archived') AND claim != ''`, ev.UID); err != nil {
 			return 0, err
 		}
 		n, _ := res.RowsAffected()
