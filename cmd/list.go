@@ -84,6 +84,9 @@ func formatItems(items []park.Item) string {
 		if it.Due != "" {
 			fmt.Fprintf(&b, "     due %s\n", it.Due)
 		}
+		if it.Claim != "" {
+			fmt.Fprintf(&b, "     claimed %s\n", it.Claim)
+		}
 		if it.Remote != "" {
 			fmt.Fprintf(&b, "     %s  (%s)\n", it.Remote, it.Branch)
 		}

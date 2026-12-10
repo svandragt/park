@@ -152,6 +152,14 @@ END;
 		}
 	}
 
+	var hasClaim int
+	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='claim'`).Scan(&hasClaim)
+	if hasClaim == 0 {
+		if _, err := db.Exec(`ALTER TABLE parks ADD COLUMN claim TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+
 	// usage replaced the per-item last_viewed_at column.
 	var hasViewed int
 	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='last_viewed_at'`).Scan(&hasViewed)

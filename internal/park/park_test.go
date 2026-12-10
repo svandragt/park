@@ -696,6 +696,87 @@ func TestUpdate_SetsAndClearsDueAndEmitsIt(t *testing.T) {
 	}
 }
 
+func TestUpdate_ClaimIsStoredReadBackAndEmitted(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "x", Remote: "r"})
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	link := "https://github.com/o/r/pull/727"
+	if err := s.Update(id, park.UpdateFields{Claim: &link}); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	got, _ := s.Get(id)
+	if got.Claim != link {
+		t.Errorf("Get: claim = %q, want %q", got.Claim, link)
+	}
+	if byUID, _ := s.GetByUID(got.UID); byUID.Claim != link {
+		t.Errorf("GetByUID: claim = %q", byUID.Claim)
+	}
+	if listed, _ := s.List(park.ListFilter{Status: "active"}); len(listed) != 1 || listed[0].Claim != link {
+		t.Errorf("List: %+v", listed)
+	}
+	if found, _ := s.Search("x", park.ListFilter{Status: "active"}); len(found) != 1 || found[0].Claim != link {
+		t.Errorf("Search: %+v", found)
+	}
+	if ev := sink.events[0]; ev.Op != "edit" || ev.Fields["claim"] != link {
+		t.Errorf("edit event = %+v, want claim %q", ev, link)
+	}
+}
+
+func TestAdd_EventCarriesEmptyClaim(t *testing.T) {
+	s := newTestStore(t)
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	s.Add(park.Item{Name: "x"})
+
+	if got, ok := sink.events[0].Fields["claim"]; !ok || got != "" {
+		t.Errorf("add event claim = %v (present %v), want an empty string", got, ok)
+	}
+}
+
+func TestSetStatus_ClearsClaimWhenClosedAndEmitsIt(t *testing.T) {
+	for _, status := range []string{"resolved", "archived"} {
+		t.Run(status, func(t *testing.T) {
+			s := newTestStore(t)
+			link := "https://github.com/o/r/pull/727"
+			id, _ := s.Add(park.Item{Name: "x"})
+			s.Update(id, park.UpdateFields{Claim: &link})
+			sink := &fakeSink{}
+			s.SetSink(sink)
+
+			if err := s.SetStatus(id, status); err != nil {
+				t.Fatalf("SetStatus: %v", err)
+			}
+			if got, _ := s.Get(id); got.Claim != "" {
+				t.Errorf("claim after %s = %q, want empty", status, got.Claim)
+			}
+			if got, ok := sink.events[0].Fields["claim"]; !ok || got != "" {
+				t.Errorf("status event claim = %v (present %v), want an empty string", got, ok)
+			}
+		})
+	}
+}
+
+func TestSetStatus_ActiveLeavesClaimAlone(t *testing.T) {
+	s := newTestStore(t)
+	link := "a thread"
+	id, _ := s.Add(park.Item{Name: "x"})
+	s.Update(id, park.UpdateFields{Claim: &link})
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	s.SetStatus(id, "active")
+
+	if got, _ := s.Get(id); got.Claim != link {
+		t.Errorf("claim = %q, want %q", got.Claim, link)
+	}
+	if _, ok := sink.events[0].Fields["claim"]; ok {
+		t.Errorf("an active status event carries claim: %+v", sink.events[0].Fields)
+	}
+}
+
 // Due returns active items whose date is today or earlier, on the given
 // remote or with no remote, and nothing else.
 func TestDue_ActiveItemsDueTodayOrEarlierOnRemoteOrNone(t *testing.T) {
@@ -725,5 +806,47 @@ func TestDue_ActiveItemsDueTodayOrEarlierOnRemoteOrNone(t *testing.T) {
 	}
 	if len(names) != 2 || names[0] != "overdue-here" || names[1] != "today-anywhere" {
 		t.Errorf("Due = %q, want [overdue-here today-anywhere] (most overdue first)", names)
+	}
+}
+
+func TestClaim_SecondClaimIsRefusedAndEmitsNothing(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "x"})
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	if err := s.Claim(id, "first"); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if len(sink.events) != 1 || sink.events[0].Op != "edit" || sink.events[0].Fields["claim"] != "first" {
+		t.Fatalf("events after first claim = %+v, want one edit carrying the claim", sink.events)
+	}
+
+	var held *park.ClaimedError
+	if err := s.Claim(id, "second"); !errors.As(err, &held) || held.Holder != "first" {
+		t.Errorf("second claim error = %v, want ClaimedError naming first", err)
+	}
+	if got, _ := s.Get(id); got.Claim != "first" {
+		t.Errorf("claim = %q, want first", got.Claim)
+	}
+	if err := s.Claim(id, "first"); err != nil {
+		t.Errorf("same-link claim: %v, want a no-op success", err)
+	}
+	if len(sink.events) != 1 {
+		t.Errorf("refused and repeated claims emitted %d event(s), want 1 in total", len(sink.events))
+	}
+}
+
+func TestClaim_RefusesMissingAndNonActiveItems(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "x"})
+	s.SetStatus(id, "resolved")
+
+	var inactive *park.NotActiveError
+	if err := s.Claim(id, "a"); !errors.As(err, &inactive) || inactive.Status != "resolved" {
+		t.Errorf("claim on a resolved item = %v, want NotActiveError for resolved", err)
+	}
+	if err := s.Claim(999, "a"); err != park.ErrNotFound {
+		t.Errorf("claim on an unknown id = %v, want ErrNotFound", err)
 	}
 }

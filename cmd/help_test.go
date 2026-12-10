@@ -9,7 +9,7 @@ func TestHelpText_ListsAllSubcommands(t *testing.T) {
 	out := HelpText()
 	for _, name := range []string{
 		"add", "edit", "list", "search", "show",
-		"done", "archive", "reopen", "delete",
+		"done", "archive", "reopen", "claim", "unclaim", "delete",
 		"prune", "stats", "migrate", "rename-remote", "retype", "hook", "help",
 	} {
 		if !strings.Contains(out, name) {

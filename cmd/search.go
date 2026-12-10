@@ -76,6 +76,9 @@ func RunSearch(store *park.Store, args []string) error {
 		if it.Description != "" {
 			fmt.Printf("     %s\n", it.Description)
 		}
+		if it.Claim != "" {
+			fmt.Printf("     claimed %s\n", it.Claim)
+		}
 		if it.Remote != "" {
 			fmt.Printf("     %s  (%s)\n", it.Remote, it.Branch)
 		}

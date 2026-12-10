@@ -2,6 +2,7 @@ package park
 
 import (
 	"database/sql"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -60,11 +61,20 @@ func (s *Store) Fold(dir string) (applied int, err error) {
 
 	// An edit/status/delete can reference an item whose add arrived from a
 	// different machine's log, so events from all files must be applied in
-	// timestamp order rather than file by file.
-	sort.SliceStable(all, func(i, j int) bool { return all[i].TS < all[j].TS })
+	// timestamp order rather than file by file. Raw RFC 3339 text is not time
+	// order ("...05.3Z" sorts before "...05Z"), so sort on the normalised form.
+	type stamped struct {
+		ev synclog.Event
+		ts string
+	}
+	ordered := make([]stamped, len(all))
+	for i, ev := range all {
+		ordered[i] = stamped{ev, normalizeTS(ev.TS)}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].ts < ordered[j].ts })
 
-	for _, ev := range all {
-		n, err := applyEvent(tx, ev)
+	for _, o := range ordered {
+		n, err := applyEvent(tx, o.ev)
 		if err != nil {
 			return 0, err
 		}
@@ -102,22 +112,22 @@ func (s *Store) ResetLocal() (dropped int64, err error) {
 // applyEvent applies one event via direct SQL (no sink emission) and
 // reports whether it changed anything.
 func applyEvent(tx *sql.Tx, ev synclog.Event) (int, error) {
-	// updated_at elsewhere in this package (e.g. Prune's cutoff) is always
-	// compared in SQLite's own "YYYY-MM-DD HH:MM:SS" text form; an event's
-	// RFC3339 ts must be normalised to that form too, or the '-'/'T'
-	// difference in the two formats biases the "<" comparison below.
+	// updated_at elsewhere in this package (e.g. Prune's cutoff) is compared
+	// in SQLite's own "YYYY-MM-DD HH:MM:SS" text form; an event's RFC3339 ts
+	// must be normalised to that form too, or the '-'/'T' difference in the
+	// two formats biases the "<" comparison below.
 	ts := normalizeTS(ev.TS)
 
 	switch ev.Op {
 	case "add":
 		res, err := tx.Exec(`
-INSERT INTO parks (name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO parks (name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, claim, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 			str(ev.Fields["name"]), str(ev.Fields["description"]), strOr(ev.Fields["type"], "task"),
 			str(ev.Fields["body"]), str(ev.Fields["why"]), str(ev.Fields["how_to_apply"]),
 			str(ev.Fields["remote"]), str(ev.Fields["branch"]), str(ev.Fields["tags"]),
-			strOr(ev.Fields["status"], "active"), strOr(ev.Fields["device"], ev.Device), ev.UID, str(ev.Fields["parent"]), str(ev.Fields["due"]), ts, ts,
+			strOr(ev.Fields["status"], "active"), strOr(ev.Fields["device"], ev.Device), ev.UID, str(ev.Fields["parent"]), str(ev.Fields["due"]), str(ev.Fields["claim"]), ts, ts,
 		)
 		if err != nil {
 			return 0, err
@@ -126,10 +136,16 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 		return int(n), nil
 
 	case "edit", "status":
+		fields := ev.Fields
+		if st := str(fields["status"]); st == "resolved" || st == "archived" {
+			// Events from binaries before claims carry no claim field when they close an item.
+			fields = maps.Clone(fields)
+			fields["claim"] = ""
+		}
 		sets := []string{"updated_at = ?"}
 		args := []any{ts}
 		for field, col := range editableColumns {
-			if v, ok := ev.Fields[field]; ok {
+			if v, ok := fields[field]; ok {
 				sets = append(sets, col+" = ?")
 				args = append(args, str(v))
 			}
@@ -163,7 +179,7 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 var editableColumns = map[string]string{
 	"name": "name", "description": "description", "type": "type",
 	"body": "body", "why": "why", "how_to_apply": "how_to_apply",
-	"remote": "remote", "branch": "branch", "tags": "tags", "status": "status", "parent": "parent", "due": "due",
+	"remote": "remote", "branch": "branch", "tags": "tags", "status": "status", "parent": "parent", "due": "due", "claim": "claim",
 }
 
 func str(v any) string {
@@ -179,12 +195,16 @@ func strOr(v any, def string) string {
 }
 
 // normalizeTS converts an event's RFC3339Nano ts to SQLite's own
-// "YYYY-MM-DD HH:MM:SS" text form. If parsing fails the raw string is used
-// as a last resort, so a malformed ts can't abort the whole fold.
+// "YYYY-MM-DD HH:MM:SS" text form, keeping the fraction of a second so two
+// writes within one second still order. Go trims the fraction's trailing
+// zeros, so text order equals time order, and a fraction-less value (a local
+// write's CURRENT_TIMESTAMP) sorts before any fractional one of that second.
+// If parsing fails the raw string is used as a last resort, so a malformed ts
+// can't abort the whole fold.
 func normalizeTS(ts string) string {
 	t, err := time.Parse(time.RFC3339Nano, ts)
 	if err != nil {
 		return ts
 	}
-	return t.UTC().Format("2006-01-02 15:04:05")
+	return t.UTC().Format("2006-01-02 15:04:05.999999999")
 }

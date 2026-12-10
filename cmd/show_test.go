@@ -93,3 +93,18 @@ func TestRunShow_PrintsDueWhenSet(t *testing.T) {
 		t.Errorf("an item without a date printed a due line:\n%s", out)
 	}
 }
+
+func TestRunShow_PrintsClaimWhenSet(t *testing.T) {
+	s := newTestStore(t)
+	taken, _ := s.Add(park.Item{Name: "taken", Claim: "https://github.com/o/r/pull/727"})
+	free, _ := s.Add(park.Item{Name: "free"})
+
+	out := captureStdout(t, func() error { return RunShow(s, []string{fmt.Sprint(taken)}) })
+	if !strings.Contains(out, "claimed https://github.com/o/r/pull/727") {
+		t.Errorf("output missing the claim:\n%s", out)
+	}
+	out = captureStdout(t, func() error { return RunShow(s, []string{fmt.Sprint(free)}) })
+	if strings.Contains(out, "claimed") {
+		t.Errorf("an unclaimed item printed a claim line:\n%s", out)
+	}
+}

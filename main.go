@@ -102,6 +102,10 @@ func run() error {
 		return cmd.RunArchive(store, args)
 	case "reopen":
 		return cmd.RunReopen(store, args)
+	case "claim":
+		return cmd.RunClaim(store, args)
+	case "unclaim":
+		return cmd.RunUnclaim(store, args)
 	case "delete":
 		return cmd.RunDelete(store, args)
 	case "prune":

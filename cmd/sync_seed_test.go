@@ -104,3 +104,27 @@ func TestRunSyncSeed_CarriesDue(t *testing.T) {
 		t.Errorf("seeded fields = %+v, want due 2026-12-12", ev.Fields)
 	}
 }
+
+// The seeded add event must carry the claim, or the other devices never get it.
+func TestRunSyncSeed_CarriesClaim(t *testing.T) {
+	s := newSeedTestStore(t)
+	s.Add(park.Item{Name: "taken", Claim: "wyse session"})
+	dir := t.TempDir()
+
+	if err := RunSyncSeed(s, dir, []string{"--i-understand-this-runs-once"}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	device, _ := os.Hostname()
+	data, err := os.ReadFile(filepath.Join(dir, device+".jsonl"))
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	var ev synclog.Event
+	if err := json.Unmarshal(data, &ev); err != nil {
+		t.Fatalf("parse %q: %v", data, err)
+	}
+	if ev.Fields["claim"] != "wyse session" {
+		t.Errorf("seeded fields = %+v, want claim 'wyse session'", ev.Fields)
+	}
+}

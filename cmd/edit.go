@@ -30,6 +30,7 @@ func RunEdit(store *park.Store, args []string) error {
 	parentRef := fs.String("parent", "", "new parent item id (#240, 240 or - for most recent; empty clears)")
 	remote := fs.String("remote", "", "new git remote URL; also clears the branch; empty clears both")
 	due := fs.String("due", "", "new due date (YYYY-MM-DD; empty clears)")
+	claim := fs.String("claim", "", "link or text naming where the work is under way (empty clears)")
 
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
@@ -67,6 +68,9 @@ func RunEdit(store *park.Store, args []string) error {
 			f.Remote, f.Branch = &v, &empty
 		case "due":
 			f.Due = due
+		case "claim":
+			v := normalizeClaim(*claim)
+			f.Claim = &v
 		}
 	})
 
@@ -117,11 +121,21 @@ func RunEdit(store *park.Store, args []string) error {
 		}
 	}
 
+	claiming := f.Claim != nil && *f.Claim != ""
 	var prev *park.Item
-	if statusSet {
+	if statusSet || claiming {
 		var err error
 		if prev, err = store.Get(id); err != nil {
 			return err
+		}
+	}
+	if claiming {
+		effective := prev.Status
+		if statusSet {
+			effective = *status
+		}
+		if effective != "active" {
+			return fmt.Errorf("#%d is %s; only an active item can be claimed", id, effective)
 		}
 	}
 	if err := store.Update(id, f); err != nil {
