@@ -850,3 +850,29 @@ func TestClaim_RefusesMissingAndNonActiveItems(t *testing.T) {
 		t.Errorf("claim on an unknown id = %v, want ErrNotFound", err)
 	}
 }
+
+func TestUpdate_ClaimOnAResolvedItemWritesNothing(t *testing.T) {
+	s := newTestStore(t)
+	id, _ := s.Add(park.Item{Name: "x"})
+	s.SetStatus(id, "resolved")
+	sink := &fakeSink{}
+	s.SetSink(sink)
+
+	name, claim := "renamed", "a thread"
+	var inactive *park.NotActiveError
+	if err := s.Update(id, park.UpdateFields{Name: &name, Claim: &claim}); !errors.As(err, &inactive) || inactive.Status != "resolved" {
+		t.Errorf("name + claim on a resolved item = %v, want NotActiveError for resolved", err)
+	}
+	if err := s.Update(id, park.UpdateFields{Claim: &claim}); !errors.As(err, &inactive) {
+		t.Errorf("claim-only on a resolved item = %v, want NotActiveError", err)
+	}
+	if err := s.Update(999, park.UpdateFields{Claim: &claim}); err != park.ErrNotFound {
+		t.Errorf("claim on an unknown id = %v, want ErrNotFound", err)
+	}
+	if got, _ := s.Get(id); got.Name != "x" || got.Claim != "" {
+		t.Errorf("name = %q, claim = %q, want x and empty", got.Name, got.Claim)
+	}
+	if len(sink.events) != 0 {
+		t.Errorf("refused updates emitted %d event(s), want 0", len(sink.events))
+	}
+}

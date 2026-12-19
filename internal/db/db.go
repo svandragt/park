@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"strings"
 
 	"github.com/svandragt/park/internal/synclog"
 	_ "modernc.org/sqlite"
@@ -16,6 +17,16 @@ func Open(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// addColumn tolerates "duplicate column name": a concurrent first start can add
+// the column between the caller's pragma check and this ALTER.
+func addColumn(db *sql.DB, def string) error {
+	_, err := db.Exec(`ALTER TABLE parks ADD COLUMN ` + def)
+	if err != nil && strings.Contains(err.Error(), "duplicate column name") {
+		return nil
+	}
+	return err
 }
 
 func migrate(db *sql.DB) error {
@@ -131,7 +142,7 @@ END;
 	var hasUID int
 	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='uid'`).Scan(&hasUID)
 	if hasUID == 0 {
-		if _, err := db.Exec(`ALTER TABLE parks ADD COLUMN uid TEXT NOT NULL DEFAULT ''`); err != nil {
+		if err := addColumn(db, "uid TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}
@@ -139,7 +150,7 @@ END;
 	var hasParent int
 	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='parent'`).Scan(&hasParent)
 	if hasParent == 0 {
-		if _, err := db.Exec(`ALTER TABLE parks ADD COLUMN parent TEXT NOT NULL DEFAULT ''`); err != nil {
+		if err := addColumn(db, "parent TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}
@@ -147,7 +158,7 @@ END;
 	var hasDue int
 	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='due'`).Scan(&hasDue)
 	if hasDue == 0 {
-		if _, err := db.Exec(`ALTER TABLE parks ADD COLUMN due TEXT NOT NULL DEFAULT ''`); err != nil {
+		if err := addColumn(db, "due TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}
@@ -155,7 +166,7 @@ END;
 	var hasClaim int
 	db.QueryRow(`SELECT count(*) FROM pragma_table_info('parks') WHERE name='claim'`).Scan(&hasClaim)
 	if hasClaim == 0 {
-		if _, err := db.Exec(`ALTER TABLE parks ADD COLUMN claim TEXT NOT NULL DEFAULT ''`); err != nil {
+		if err := addColumn(db, "claim TEXT NOT NULL DEFAULT ''"); err != nil {
 			return err
 		}
 	}

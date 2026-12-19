@@ -391,6 +391,35 @@ func TestFold_CloseEventWithoutClaimFieldClearsTheClaim(t *testing.T) {
 	}
 }
 
+// A claim edit that sorts after the close (the claimer's UPDATE ran after the
+// close, but its event was logged after it too) must not leave a closed item claimed.
+func TestFold_ClaimEditAfterCloseLeavesTheItemUnclaimed(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	uid := synclog.NewULID()
+	for _, ev := range []synclog.Event{
+		{UID: uid, Op: "add", TS: "2026-01-01T00:00:00Z", Device: "host1", Fields: map[string]any{"name": "a"}},
+		{UID: uid, Op: "status", TS: "2026-01-01T00:00:01Z", Fields: map[string]any{"status": "resolved", "claim": ""}},
+		{UID: uid, Op: "edit", TS: "2026-01-01T00:00:02Z", Fields: map[string]any{"claim": "thread one"}},
+	} {
+		if err := synclog.Append(dir, "host1", ev); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+	}
+
+	if _, err := s.Fold(dir); err != nil {
+		t.Fatalf("fold: %v", err)
+	}
+
+	it, err := s.GetByUID(uid)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if it.Status != "resolved" || it.Claim != "" {
+		t.Errorf("status = %q, claim = %q, want resolved and empty", it.Status, it.Claim)
+	}
+}
+
 // RFC 3339 text order is not time order: "...05.3Z" sorts before "...05Z"
 // because '.' sorts before 'Z'. The fold must order events by time, or an
 // edit from another device is applied before the add it belongs to.
@@ -417,5 +446,28 @@ func TestFold_OrdersFractionalAndWholeSecondTimestampsByTime(t *testing.T) {
 	}
 	if it.Name != "edited" {
 		t.Errorf("name = %q, want edited", it.Name)
+	}
+}
+
+func TestFold_ClosedAddEventStoresNoClaim(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	for _, status := range []string{"resolved", "archived"} {
+		uid := synclog.NewULID()
+		ev := synclog.Event{UID: uid, Op: "add", TS: "2026-01-01T00:00:00Z", Device: "host1",
+			Fields: map[string]any{"name": "a", "status": status, "claim": "thread one"}}
+		if err := synclog.Append(dir, "host1", ev); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if _, err := s.Fold(dir); err != nil {
+			t.Fatalf("fold: %v", err)
+		}
+		it, err := s.GetByUID(uid)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if it.Claim != "" {
+			t.Errorf("%s add event kept claim %q, want empty", status, it.Claim)
+		}
 	}
 }

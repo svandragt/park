@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 
@@ -138,14 +139,18 @@ func RunEdit(store *park.Store, args []string) error {
 			return fmt.Errorf("#%d is %s; only an active item can be claimed", id, effective)
 		}
 	}
-	if err := store.Update(id, f); err != nil {
-		return err
-	}
+	// Status first: a claim in the same edit lands only on an active row.
 	if statusSet {
 		if err := store.SetStatus(id, *status); err != nil {
 			return err
 		}
 		recordClose(store, prev, *status)
+	}
+	var inactive *park.NotActiveError
+	if err := store.Update(id, f); errors.As(err, &inactive) {
+		return fmt.Errorf("#%d is %s; only an active item can be claimed", id, inactive.Status)
+	} else if err != nil {
+		return err
 	}
 	fmt.Printf("#%d updated\n", id)
 	if statusSet && *status == "resolved" {

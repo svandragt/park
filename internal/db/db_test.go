@@ -411,3 +411,26 @@ INSERT INTO parks (name) VALUES ('old');
 		conn.Close()
 	}
 }
+
+// A second first start can add the column between the pragma check and the
+// ALTER; the loser must carry on instead of failing.
+func TestAddColumn_ToleratesAnExistingColumn(t *testing.T) {
+	conn, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec(`CREATE TABLE parks (id INTEGER PRIMARY KEY, claim TEXT NOT NULL DEFAULT '')`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	if err := addColumn(conn, "claim TEXT NOT NULL DEFAULT ''"); err != nil {
+		t.Errorf("existing column: %v, want nil", err)
+	}
+	if err := addColumn(conn, "due TEXT NOT NULL DEFAULT ''"); err != nil {
+		t.Errorf("new column: %v", err)
+	}
+	if _, err := conn.Exec(`SELECT due FROM parks`); err != nil {
+		t.Errorf("due column missing: %v", err)
+	}
+}

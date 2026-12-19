@@ -2,7 +2,6 @@ package park
 
 import (
 	"database/sql"
-	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -120,6 +119,10 @@ func applyEvent(tx *sql.Tx, ev synclog.Event) (int, error) {
 
 	switch ev.Op {
 	case "add":
+		status, claim := strOr(ev.Fields["status"], "active"), str(ev.Fields["claim"])
+		if status == "resolved" || status == "archived" {
+			claim = ""
+		}
 		res, err := tx.Exec(`
 INSERT INTO parks (name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, claim, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -127,7 +130,7 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 			str(ev.Fields["name"]), str(ev.Fields["description"]), strOr(ev.Fields["type"], "task"),
 			str(ev.Fields["body"]), str(ev.Fields["why"]), str(ev.Fields["how_to_apply"]),
 			str(ev.Fields["remote"]), str(ev.Fields["branch"]), str(ev.Fields["tags"]),
-			strOr(ev.Fields["status"], "active"), strOr(ev.Fields["device"], ev.Device), ev.UID, str(ev.Fields["parent"]), str(ev.Fields["due"]), str(ev.Fields["claim"]), ts, ts,
+			status, strOr(ev.Fields["device"], ev.Device), ev.UID, str(ev.Fields["parent"]), str(ev.Fields["due"]), claim, ts, ts,
 		)
 		if err != nil {
 			return 0, err
@@ -136,16 +139,10 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 		return int(n), nil
 
 	case "edit", "status":
-		fields := ev.Fields
-		if st := str(fields["status"]); st == "resolved" || st == "archived" {
-			// Events from binaries before claims carry no claim field when they close an item.
-			fields = maps.Clone(fields)
-			fields["claim"] = ""
-		}
 		sets := []string{"updated_at = ?"}
 		args := []any{ts}
 		for field, col := range editableColumns {
-			if v, ok := fields[field]; ok {
+			if v, ok := ev.Fields[field]; ok {
 				sets = append(sets, col+" = ?")
 				args = append(args, str(v))
 			}
@@ -157,6 +154,11 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 		query := "UPDATE parks SET " + strings.Join(sets, ", ") + " WHERE uid = ? AND updated_at < ?"
 		res, err := tx.Exec(query, args...)
 		if err != nil {
+			return 0, err
+		}
+		// A closed item holds no claim, whatever order the close and a claim
+		// edit sort in, and whether or not the close event carries a claim field.
+		if _, err := tx.Exec(`UPDATE parks SET claim = '' WHERE uid = ? AND status IN ('resolved', 'archived') AND claim != ''`, ev.UID); err != nil {
 			return 0, err
 		}
 		n, _ := res.RowsAffected()
