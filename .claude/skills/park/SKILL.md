@@ -32,6 +32,13 @@ Two exceptions where you speak up immediately instead of parking:
 - **High impact** — data loss, security, money, or it makes the current work wrong.
 - **Urgent** — harder or impossible to act on later: a live incident, a closing window, a release about to ship the fault.
 
+Before you park a finding, answer two questions with evidence, such as logs, the real data or config, or how the code is actually called:
+
+- Have we hit this?
+- Are we likely to hit it?
+
+Write both answers in the parked item's `--body`. When both answers are no, such as a bug that only made-up input triggers, mention the finding in one line of the reply instead of parking it. The two exceptions above are reported straight away, so these questions do not apply to them.
+
 A finding raised mid-task costs attention whether or not it's acted on; a list at the end is worse — too late to act on, too vague to file. Parked, it keeps its context.
 
 ## Parking: extract these fields from conversation context
