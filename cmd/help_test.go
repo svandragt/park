@@ -23,3 +23,9 @@ func TestHelpText_MentionsPARK_DB(t *testing.T) {
 		t.Error("HelpText() should mention PARK_DB env var")
 	}
 }
+
+func TestHelpText_MentionsPARK_SCRATCH_DB(t *testing.T) {
+	if !strings.Contains(HelpText(), "PARK_SCRATCH_DB") {
+		t.Error("HelpText() should mention PARK_SCRATCH_DB env var")
+	}
+}

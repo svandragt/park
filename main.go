@@ -29,21 +29,9 @@ func run() error {
 		return cmd.RunVersion(os.Args[2:])
 	}
 
-	dbPath := os.Getenv("PARK_DB")
-	if dbPath == "" {
-		dataHome := os.Getenv("XDG_DATA_HOME")
-		if dataHome == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			dataHome = filepath.Join(home, ".local", "share")
-		}
-		dir := filepath.Join(dataHome, "park")
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return err
-		}
-		dbPath = filepath.Join(dir, "park.db")
+	dbPath, syncDir, err := resolvePaths()
+	if err != nil {
+		return err
 	}
 
 	// hook runs before the DB is opened: 'hook run' must stay silent on every
@@ -63,7 +51,6 @@ func run() error {
 	// With PARK_SYNC_DIR set, every write also lands in this device's own
 	// append-only log; no other machine writes that file, so a file syncer
 	// has nothing to conflict over.
-	syncDir := os.Getenv("PARK_SYNC_DIR")
 	if syncDir != "" {
 		device, err := os.Hostname()
 		if err != nil {
@@ -132,4 +119,29 @@ func run() error {
 // foldsAtStartup reports whether sub should fold the sync logs before it runs.
 func foldsAtStartup(sub string) bool {
 	return sub != "sync-seed" && sub != "rebuild"
+}
+
+// resolvePaths returns the DB path and sync dir. PARK_SCRATCH_DB selects a
+// throwaway DB and disables sync entirely, so it wins over PARK_DB.
+func resolvePaths() (dbPath, syncDir string, err error) {
+	if p := os.Getenv("PARK_SCRATCH_DB"); p != "" {
+		return p, "", nil
+	}
+	dbPath = os.Getenv("PARK_DB")
+	if dbPath == "" {
+		dataHome := os.Getenv("XDG_DATA_HOME")
+		if dataHome == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", "", err
+			}
+			dataHome = filepath.Join(home, ".local", "share")
+		}
+		dir := filepath.Join(dataHome, "park")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return "", "", err
+		}
+		dbPath = filepath.Join(dir, "park.db")
+	}
+	return dbPath, os.Getenv("PARK_SYNC_DIR"), nil
 }

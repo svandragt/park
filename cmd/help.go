@@ -34,6 +34,7 @@ Commands:
 Environment:
   PARK_DB          Override the DB path (default: $XDG_DATA_HOME/park/park.db)
   PARK_SYNC_DIR    Directory for the per-device sync log (enables sync-seed/rebuild)
+  PARK_SCRATCH_DB  Throwaway DB path; ignores PARK_SYNC_DIR (for tests)
 
 Run 'park <command> -h' for command-specific flags.
 `
