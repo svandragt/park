@@ -96,13 +96,14 @@ goes ahead. Deleting or pruning a milestone clears `parent` on its children.
 |---|---|
 | `PARK_DB` | `~/.local/share/park/park.db` (XDG-aware) |
 | `PARK_SYNC_DIR` | unset; when set, park writes and reads sync logs there |
+| `PARK_SCRATCH_DB` | unset; when set, park uses this throwaway database and ignores `PARK_SYNC_DIR` |
 
-To test with a throwaway database, unset `PARK_SYNC_DIR` as well. While it is
-set, every database you point park at reads and writes the same sync log, so
-test items reach your real items:
+To test with a throwaway database, set `PARK_SCRATCH_DB`. Don't use `PARK_DB`
+for a test, because it still syncs while `PARK_SYNC_DIR` is set. A scratch
+database ignores `PARK_SYNC_DIR`, so test items never reach your real items:
 
 ```bash
-env -u PARK_SYNC_DIR PARK_DB=/tmp/park-test.db park list
+PARK_SCRATCH_DB=/tmp/park-test.db park list
 ```
 
 ## Sync across machines

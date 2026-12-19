@@ -161,9 +161,9 @@ button.btn[disabled] { opacity: .4; cursor: default; }
 <span class="p">$ </span>park version</pre></div>
   <p>Check that <code>command -v park</code> points into <code>$(go env GOPATH)/bin</code> or your <code>GOBIN</code>. If another <code>park</code> comes earlier on your <code>PATH</code>, that one runs instead.</p>
   <h3>Where your items live</h3>
-  <p>The database is at <code>~/.local/share/park/park.db</code>, or under <code>$XDG_DATA_HOME</code> when that is set. Set <code>PARK_DB</code> to use another file.</p>
-  <div class="note"><strong>Trying park in a throwaway database?</strong><p>Unset <code>PARK_SYNC_DIR</code> as well as changing <code>PARK_DB</code>. While <code>PARK_SYNC_DIR</code> is set, every database you point park at reads and writes the same sync log, so test items reach your real items.</p></div>
-  <div class="term"><div class="term-head">Terminal<button class="copy">Copy</button></div><pre><span class="p">$ </span>env -u PARK_SYNC_DIR PARK_DB=/tmp/park-test.db park list</pre></div>
+  <p>The database is at <code>~/.local/share/park/park.db</code>, or under <code>$XDG_DATA_HOME</code> when that is set. Set <code>PARK_DB</code> to use another file for your real items; it still syncs while <code>PARK_SYNC_DIR</code> is set.</p>
+  <div class="note"><strong>Trying park in a throwaway database?</strong><p>Set <code>PARK_SCRATCH_DB</code>. A scratch database ignores <code>PARK_SYNC_DIR</code>, so test items never reach your real items.</p></div>
+  <div class="term"><div class="term-head">Terminal<button class="copy">Copy</button></div><pre><span class="p">$ </span>PARK_SCRATCH_DB=/tmp/park-test.db park list</pre></div>
 </template>
 
 <template id="t-park">

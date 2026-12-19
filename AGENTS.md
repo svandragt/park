@@ -12,14 +12,14 @@ go vet ./...            # static analysis
 go install .            # install binary to $GOPATH/bin
 ```
 
-Set `PARK_DB` to override the default database location (`~/.local/share/park/park.db`).
+Set `PARK_DB` to override the default database location (`~/.local/share/park/park.db`). Set `PARK_SCRATCH_DB` for a throwaway database: it wins over `PARK_DB` and ignores `PARK_SYNC_DIR`.
 Set `PARK_SYNC_DIR` to enable multi-machine sync; leave it unset for a single machine.
 
 ## Architecture
 
 `park` is a CLI tool for saving and recalling work context, backed by a local SQLite database.
 
-- **`main.go`** — resolves DB path (env `PARK_DB` → XDG → `~/.local/share/park/park.db`), opens DB, wires the sync sink and folds pending log events when `PARK_SYNC_DIR` is set, dispatches subcommands
+- **`main.go`** — resolves DB path (env `PARK_SCRATCH_DB` (also drops the sync dir) → `PARK_DB` → XDG → `~/.local/share/park/park.db`), opens DB, wires the sync sink and folds pending log events when `PARK_SYNC_DIR` is set, dispatches subcommands
 - **`internal/db`** — opens the SQLite connection (WAL mode, foreign keys on) and runs the schema migrations inline, each guarded by a row in `migrations`
 - **`internal/park`** — `Store` wraps `*sql.DB`; all item SQL lives here. `fold.go` holds the sync read path; `usage.go` holds the local usage table (writes and the `stats` queries)
 - **`internal/synclog`** — the append-only event log: ULID generation, the `Event` type, and reading and writing `<device>.jsonl`
