@@ -119,6 +119,10 @@ func applyEvent(tx *sql.Tx, ev synclog.Event) (int, error) {
 
 	switch ev.Op {
 	case "add":
+		status, claim := strOr(ev.Fields["status"], "active"), str(ev.Fields["claim"])
+		if status == "resolved" || status == "archived" {
+			claim = ""
+		}
 		res, err := tx.Exec(`
 INSERT INTO parks (name, description, type, body, why, how_to_apply, remote, branch, tags, status, device, uid, parent, due, claim, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -126,7 +130,7 @@ ON CONFLICT(uid) WHERE uid != '' DO NOTHING`,
 			str(ev.Fields["name"]), str(ev.Fields["description"]), strOr(ev.Fields["type"], "task"),
 			str(ev.Fields["body"]), str(ev.Fields["why"]), str(ev.Fields["how_to_apply"]),
 			str(ev.Fields["remote"]), str(ev.Fields["branch"]), str(ev.Fields["tags"]),
-			strOr(ev.Fields["status"], "active"), strOr(ev.Fields["device"], ev.Device), ev.UID, str(ev.Fields["parent"]), str(ev.Fields["due"]), str(ev.Fields["claim"]), ts, ts,
+			status, strOr(ev.Fields["device"], ev.Device), ev.UID, str(ev.Fields["parent"]), str(ev.Fields["due"]), claim, ts, ts,
 		)
 		if err != nil {
 			return 0, err

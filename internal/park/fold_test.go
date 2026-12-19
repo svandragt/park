@@ -448,3 +448,26 @@ func TestFold_OrdersFractionalAndWholeSecondTimestampsByTime(t *testing.T) {
 		t.Errorf("name = %q, want edited", it.Name)
 	}
 }
+
+func TestFold_ClosedAddEventStoresNoClaim(t *testing.T) {
+	s := newTestStore(t)
+	dir := t.TempDir()
+	for _, status := range []string{"resolved", "archived"} {
+		uid := synclog.NewULID()
+		ev := synclog.Event{UID: uid, Op: "add", TS: "2026-01-01T00:00:00Z", Device: "host1",
+			Fields: map[string]any{"name": "a", "status": status, "claim": "thread one"}}
+		if err := synclog.Append(dir, "host1", ev); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if _, err := s.Fold(dir); err != nil {
+			t.Fatalf("fold: %v", err)
+		}
+		it, err := s.GetByUID(uid)
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		if it.Claim != "" {
+			t.Errorf("%s add event kept claim %q, want empty", status, it.Claim)
+		}
+	}
+}
